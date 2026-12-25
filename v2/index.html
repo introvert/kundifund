@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Kundi Fund</title>
-<meta name="claude:search" content="Landing page for Kundi Fund, an investor in AI, biotech and technology. A strictly black and white page where 3D technical blueprints, a processor, a DNA instrument and a turbine, are drawn in WebGL and come apart into labelled exploded views as you scroll.">
+<meta name="claude:search" content="Landing page for Kundi Fund, an investor in AI, biotech and technology. A black and white drawing sheet with soft colour gradients on a fixed grid: a text column with a numbered parts list beside small 3D technical blueprints of a processor, a DNA instrument and a turbine that come apart as you scroll.">
 <meta name="description" content="Kundi Fund invests in AI, biotech and technology.">
 <link rel="canonical" href="https://kundi.com/v2/">
 <meta property="og:url" content="https://kundi.com/v2/">
@@ -13,7 +13,6 @@
 <meta name="theme-color" content="#ffffff">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
 <link rel="preload" href="../fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="../style.css">
 <link rel="stylesheet" href="blueprint.css">
 </head>
 <body>
@@ -49,28 +48,58 @@
   </nav>
 </header>
 
+<div id="frame" aria-hidden="true"></div>
+
 <main>
   <section id="top"><div>
     <h1>Kundi Fund</h1>
     <p>We invest in high technology. We look for products built on new science and new engineering, in artificial intelligence, in biotech, and in the hardware and software that carry both into everyday use.</p>
+    <div class="index">
+      <a href="#ai"><svg aria-hidden="true"><use href="#i-ai"/></svg>AI</a>
+      <a href="#biotech"><svg aria-hidden="true"><use href="#i-biotech"/></svg>Biotech</a>
+      <a href="#technology"><svg aria-hidden="true"><use href="#i-technology"/></svg>Technology</a>
+    </div>
   </div></section>
   <section id="ai"><div>
     <h2>AI</h2>
     <p>Software used to follow instructions. Now it learns, reasons and acts. We invest in the models, in the infrastructure that trains and runs them, and in products that could not exist without them.</p>
+    <ol>
+      <li>Heat sink</li>
+      <li>Heat spreader</li>
+      <li>Processor</li>
+      <li>Substrate</li>
+      <li>Board</li>
+    </ol>
   </div></section>
   <section id="biotech"><div>
     <h2>Biotech</h2>
     <p>Biology is becoming something we can read, write and engineer. We invest in new medicines, in diagnostics that find disease earlier, and in the tools and data that help researchers move faster.</p>
+    <ol>
+      <li>Upper clamp</li>
+      <li>Strand</li>
+      <li>Base pair</li>
+      <li>Lower clamp</li>
+    </ol>
   </div></section>
   <section id="technology"><div>
     <h2>Technology</h2>
     <p>Some products are new because of how they look. Others are new because of what they can do. We invest in the second kind, from infrastructure, security and data to devices and machines.</p>
+    <ol>
+      <li>Fan</li>
+      <li>Compressor</li>
+      <li>Combustor</li>
+      <li>Turbine</li>
+      <li>Nozzle</li>
+    </ol>
   </div></section>
-  <section id="fields" aria-label="All fields"><div>
-    <a class="peak" href="#ai">AI</a>
-    <a class="peak" href="#biotech">Biotech</a>
-    <a class="peak" href="#technology">Technology</a>
-    <a class="contact" href="mailto:info@kundi.si">info@kundi.si</a>
+  <section id="contact"><div>
+    <h2>Contact</h2>
+    <p><a href="mailto:info@kundi.si">info@kundi.si</a></p>
+    <div class="cells">
+      <a href="#ai">AI</a>
+      <a href="#biotech">Biotech</a>
+      <a href="#technology">Technology</a>
+    </div>
   </div></section>
 </main>
 

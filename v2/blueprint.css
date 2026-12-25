@@ -1,16 +1,97 @@
-/* Loaded after ../style.css, which holds the shared layout and type. */
+@font-face {
+  font-family: Archivo;
+  src: url(../fonts/archivo.woff2) format("woff2");
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: swap;
+}
+
+/* The sheet: a header row, a text column and a drawing field */
+:root {
+  color-scheme: only light;
+  --gutter: 32px;
+  --head: 64px;
+  --col: clamp(300px, 31vw, 420px);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { background: #fff; scroll-behavior: smooth; }
+body {
+  font: 400 16px/1.5 Archivo, "Helvetica Neue", Arial, sans-serif;
+  font-stretch: 108%;
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: inherit; text-decoration: none; }
+a:hover { text-decoration: underline; text-underline-offset: 4px; }
+a:focus-visible { outline: 2px solid; outline-offset: -2px; }
+
 #blueprint { position: fixed; inset: 0; width: 100%; height: 100%; }
 
-#callouts {
-  position: fixed; z-index: 1; inset: 0; width: 100%; height: 100%;
-  pointer-events: none; mix-blend-mode: difference;
-  fill: none; stroke: #fff; stroke-width: 1;
+/* White in difference mode: always the opposite of the ground beneath */
+header, main, #frame, #callouts { color: #fff; mix-blend-mode: difference; }
+
+header {
+  position: fixed; z-index: 3; inset: 0 0 auto; height: var(--head);
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 0 calc(var(--gutter) - 10px) 0 var(--gutter);
+  border-bottom: 1px solid;
 }
-#callouts text { fill: #fff; stroke: none; font: 400 15px Archivo, "Helvetica Neue", Arial, sans-serif; font-stretch: 112%; }
-#callouts circle { fill: #fff; stroke: none; }
+.mark { font-weight: 600; line-height: 44px; }
+nav { display: flex; }
+nav a { width: 44px; height: 44px; display: grid; place-items: center; }
+nav svg, .index svg { width: 20px; height: 20px; overflow: visible; fill: none; stroke: currentColor; stroke-width: 2.4; }
+symbol .core { fill: var(--core, transparent); }
+nav a:hover, nav a[aria-current], .index a:hover { --core: #fff; }
 
-/* Longer than one screen while pinned: that scroll takes the machine apart */
+#frame { position: fixed; z-index: 1; inset: var(--head) 0 0 var(--col); border-left: 1px solid; pointer-events: none; }
+
+#callouts { position: fixed; z-index: 1; inset: 0; width: 100%; height: 100%; pointer-events: none; fill: none; stroke: #fff; }
+#callouts text { fill: #fff; stroke: none; font-size: 13px; text-anchor: middle; }
+
+main { position: relative; z-index: 2; }
 section { height: 250vh; height: 250svh; }
-#top { height: 125vh; height: 125svh; }
+#top { height: 130vh; height: 130svh; }
+#contact { height: 100vh; height: 100svh; }
+section > div {
+  min-height: 100vh; min-height: 100svh; width: var(--col);
+  padding: calc(var(--head) + var(--gutter)) var(--gutter) var(--gutter);
+  display: flex; flex-direction: column;
+}
+/* Sheets lie on top of each other; blueprint.js uncovers them */
+.drawn section > div { position: fixed; inset: 0 auto 0 0; width: 100%; padding-right: calc(100% - var(--col) + var(--gutter)); }
+.drawn section:not(#top) > div { clip-path: inset(0 0 0 100%); }
 
-@media (max-width: 700px) { #callouts { display: none; } }
+h1, h2 { font-size: 28px; font-weight: 500; line-height: 1.15; letter-spacing: -.015em; }
+p { margin-top: 16px; text-wrap: pretty; }
+p a { display: inline-block; line-height: 44px; margin-top: -10px; }
+
+/* Rows shared by the index and the parts lists */
+.index, ol { margin-top: auto; padding-top: 24px; list-style: none; counter-reset: part; }
+.index a, li { display: flex; align-items: center; gap: 16px; border-top: 1px solid; }
+.index a { min-height: 52px; }
+li { height: 38px; font-size: 15px; counter-increment: part; }
+li::before { content: counter(part); width: 20px; text-align: center; font-variant-numeric: tabular-nums; }
+
+/* Three equal cells across the drawing field */
+.cells { display: flex; gap: 24px; margin-top: 24px; }
+.drawn .cells { position: absolute; inset: var(--head) 0 0 var(--col); margin: 0; gap: 0; }
+.drawn .cells a { flex: 1; display: flex; align-items: flex-end; padding: var(--gutter); }
+.drawn .cells a + a { border-left: 1px solid; }
+
+@media (max-width: 760px) {
+  :root { --gutter: 20px; --head: 56px; --draw: 42vh; --draw: 42svh; }
+  body { font-size: 15px; line-height: 1.45; }
+  #frame { inset: var(--head) 0 auto; height: var(--draw); border: 0; border-bottom: 1px solid; }
+  section > div { width: 100%; }
+  .drawn section > div { padding: calc(var(--head) + var(--draw) + 20px) var(--gutter) 16px; }
+  h1, h2 { font-size: 24px; }
+  p { margin-top: 10px; }
+  .index, ol { padding-top: 14px; }
+  .index a { min-height: 44px; }
+  li { height: 28px; font-size: 14px; }
+  .drawn .cells { inset: var(--head) 0 auto; height: var(--draw); }
+  .drawn .cells a { padding: 14px 8px; justify-content: center; }
+}
+
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }

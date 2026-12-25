@@ -2,8 +2,9 @@
  *
  * Draws the machines from models.js the way a drafter would: parallel
  * projection, visible edges solid, hidden edges dotted, axes chained.
- * Scrolling takes each machine apart, then a straight edge crosses the sheet
- * and swaps black for white and one machine for the next.
+ * The sheet is a fixed grid: text and parts list in one field, drawing in the
+ * other. Scrolling takes each machine apart, then a straight edge crosses the
+ * sheet and swaps text, machine and colour together.
  *
  * Plain WebGL2, no dependencies. */
 {
@@ -12,9 +13,10 @@ const callouts = document.getElementById('callouts');
 const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' });
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const sections = [...document.querySelectorAll('main section')];
-const titles = [...document.querySelectorAll('main h1, main h2, main p')];
+const sheets = sections.map(s => s.firstElementChild);
+const area = document.getElementById('frame');
+const cells = [...document.querySelectorAll('.cells a')];
 const links = [...document.querySelectorAll('nav a')];
-const labels = [...document.querySelectorAll('.peak')];
 
 const PLACE = `#version 300 es
 precision highp float;
@@ -43,14 +45,34 @@ void main() {
   vY = p.y;
   gl_Position = project(p);
 }`;
-const FILL_F = `#version 300 es
+// The paper: white or black with two soft, slowly drifting colours in the drawing field
+const PAPER = `#version 300 es
 precision highp float;
-uniform float uCut, uGround;
+uniform float uGround, uTime;
+uniform vec4 uField;             // centre and half size, in drawing-buffer pixels
+uniform vec3 uTintA, uTintB;
+vec3 paper() {
+  vec2 p = (gl_FragCoord.xy - uField.xy) / uField.zw;
+  vec2 a = vec2(-.32 + .16 * sin(uTime * .13), .3 + .14 * cos(uTime * .11));
+  vec2 b = vec2(.36 + .14 * cos(uTime * .1), -.28 + .16 * sin(uTime * .12));
+  float wa = exp(-dot(p - a, p - a) * 2.4), wb = exp(-dot(p - b, p - b) * 2.4);
+  vec3 c = uGround > .5 ? 1. - (1. - uTintA) * wa - (1. - uTintB) * wb : uTintA * wa + uTintB * wb;
+  // A trace of noise keeps the dark gradients from banding
+  return c + (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - .5) / 255.;
+}`;
+const PAPER_V = `#version 300 es
+void main() { gl_Position = vec4(gl_VertexID == 1 ? 3 : -1, gl_VertexID == 2 ? 3 : -1, 1, 1); }`;
+const PAPER_F = PAPER + `
+out vec4 colour;
+void main() { colour = vec4(paper(), 1); }`;
+
+const FILL_F = PAPER + `
+uniform float uCut;
 in float vY;
 out vec4 colour;
 void main() {
   if (vY > uCut) discard;
-  colour = vec4(vec3(uGround), 1);
+  colour = vec4(paper(), 1);
 }`;
 
 const LINE_V = PLACE + `
@@ -91,7 +113,6 @@ void main() {
 const LINE_F = `#version 300 es
 precision highp float;
 uniform float uCut, uReach, uGround, uWidth, uHidden, uDpr;
-uniform vec4 uPlate[3];          // text boxes kept clear of lines: left, bottom, right, top
 in vec3 vP;
 in float vSide, vRun;
 flat in float vKind;
@@ -103,7 +124,6 @@ void main() {
   if (vKind == 2. && abs(mod(vRun, 26.) - 21.) < 5. && abs(mod(vRun, 26.) - 21.) > 1.5) discard;
   vec2 px = gl_FragCoord.xy;
   if (uHidden > .5 && mod(px.x + px.y * .62, 6. * uDpr) > 1.6 * uDpr) discard;
-  for (int i = 0; i < 3; i++) if (all(greaterThan(px, uPlate[i].xy)) && all(lessThan(px, uPlate[i].zw))) discard;
   float ink = clamp((uWidth * .5 + .5 / uDpr - abs(vSide)) * uDpr, 0., 1.);
   colour = vec4(vec3(1. - uGround), ink);
 }`;
@@ -123,29 +143,35 @@ function rotation({ pitch, turn, roll, yaw }) {
   return mul(mul(rx(pitch), ry(turn)), mul(rz(roll), ry(yaw)));
 }
 
-/* Poses. x, y: centre in pixels; scale: pixels per unit; apart: 0 whole, 1 exploded
- * cut: nothing above this height is drawn; reach: how far the circuit traces run */
-function pose(screen, e, w, h) {
-  const tall = w < h, s = (wide, high) => tall ? high * Math.min(w, h * .56) : wide * Math.min(h, w * .62);
-  const whole = { apart: 0, turn: 0, cut: 9, reach: 0 };
-  switch (screen) {
-    case 0: return { ...whole, model: 0, x: w * (tall ? .56 : .74), y: h * (tall ? .3 : .47), scale: s(.24, .27), pitch: 90, roll: 0, yaw: 0, cut: .315, reach: 12 };
-    case 1: return { ...whole, model: 0, x: w * (tall ? .5 : .69), y: h * mix(tall ? .33 : .54, tall ? .37 : .56, e), scale: mix(s(.225, .25), s(.165, .175), e), pitch: 28, roll: 0, yaw: mix(38, 52, e), apart: e, reach: mix(1.9, 1.55, e) };
-    case 2: return { ...whole, model: 1, x: w * (tall ? .5 : .69), y: h * (tall ? .33 : .5), scale: mix(s(.2, .24), s(.168, .2), e), pitch: 16, roll: mix(-24, -14, e), yaw: 20, apart: e };
-    case 3: return { ...whole, model: 2, x: w * (tall ? .5 : .63), y: h * (tall ? .33 : .47), scale: mix(s(.205, .225), s(.15, .148), e), pitch: 22, turn: tall ? 30 : 32, roll: tall ? 48 : 66, yaw: 0, apart: e };
-  }
-}
+/* Poses. scale: pixels per unit; apart: 0 whole, 1 exploded; size: units that
+ * must fit the drawing field; cut: nothing above this height is drawn;
+ * reach: how far the circuit traces run */
+const whole = { x: .5, y: .5, apart: 0, turn: 0, cut: 9, reach: 0 };
+const POSES = [
+  e => ({ ...whole, model: 0, size: [9.4, 9.4], pitch: 90, roll: 0, yaw: 0, cut: .315, reach: 12 }),
+  e => ({ ...whole, model: 0, size: [6.2, 7.1], y: mix(.5, .54, e), pitch: 28, roll: 0, yaw: mix(38, 48, e), apart: e, reach: 1.6 }),
+  e => ({ ...whole, model: 1, size: [5.4, 7.3], pitch: 16, roll: -14, yaw: 20, apart: e }),
+  e => ({ ...whole, model: 2, size: [9.2, 6.2], x: mix(.5, .48, e), pitch: 22, turn: 32, roll: 66, yaw: 0, apart: e }),
+];
+// Two colours per sheet, pale on white and deep on black
+const TINTS = [
+  [[1, .83, .74], [.78, .88, 1]],
+  [[.06, .14, .34], [.02, .22, .25]],
+  [[.83, .95, .87], [1, .94, .79]],
+  [[.33, .13, .06], [.25, .06, .17]],
+  [[.8, .93, .9], [1, .85, .78]],
+];
 const FINAL = [
-  { pitch: 28, turn: 0, roll: 0, yaw: 45, size: 1 },
-  { pitch: 14, turn: 0, roll: 0, yaw: 20, size: .78 },
-  { pitch: 22, turn: 32, roll: 60, yaw: 0, size: .82 },
+  { pitch: 28, turn: 0, roll: 0, yaw: 45 },
+  { pitch: 14, turn: 0, roll: 0, yaw: 20 },
+  { pitch: 22, turn: 32, roll: 60, yaw: 0 },
 ];
 
-// Part names: [name, height on the axis, radius on the page, travel when apart]
-const NAMES = [
-  [['Heat sink', .9, 1.5, 1.35], ['Heat spreader', .38, 1.36, .75], ['Processor', .2, .75, .15], ['Substrate', .04, 1.55, -.55], ['Board', -.12, 1.5, -1.05]],
-  [['Clamp', 1.75, .95, .5], ['Strand', 1.0, 1.2, 0], ['Base pair', -.3, .3, 0], ['Clamp', -1.75, .95, -.5]],
-  [['Fan', 1.38, 1.2, 1.35], ['Compressor', .44, .8, .29], ['Combustor', -.48, .85, -.3], ['Turbine', -1.02, .78, -.7], ['Nozzle', -1.5, .85, -1.15]],
+// Where each numbered part is: height on the axis, radius on the page, travel when apart
+const PARTS = [
+  [[.9, 1.5, 1.35], [.38, 1.36, .75], [.2, .75, .15], [.04, 1.55, -.55], [-.12, 1.5, -1.05]],
+  [[1.75, 1.0, .5], [1.0, 1.2, 0], [-.3, .3, 0], [-1.75, 1.0, -.5]],
+  [[1.38, 1.2, 1.35], [.44, .8, .29], [-.48, .85, -.3], [-1.02, .78, -.7], [-1.5, .85, -1.15]],
 ];
 
 function program(vs, fs) {
@@ -184,7 +210,8 @@ function layout(data, sizes, first, each) {
 }
 
 function start() {
-  const fill = program(FILL_V, FILL_F), line = program(LINE_V, LINE_F);
+  const fill = program(FILL_V, FILL_F), line = program(LINE_V, LINE_F), back = program(PAPER_V, PAPER_F);
+  const blank = gl.createVertexArray();
   const models = Models.map(make => {
     const { fill: f, edges } = make(), m = { fill: gl.createVertexArray(), line: gl.createVertexArray() };
     gl.bindVertexArray(m.fill);
@@ -199,7 +226,7 @@ function start() {
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   gl.polygonOffset(1, 2);
 
-  let w, h, dpr, quality = 1;
+  let w, h, dpr, field, quality = 1;
   function resize() {
     w = canvas.clientWidth;
     h = canvas.clientHeight;
@@ -207,6 +234,7 @@ function start() {
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
     gl.viewport(0, 0, canvas.width, canvas.height);
+    field = area.getBoundingClientRect();
   }
 
   // Where the page is: screen k, how far its machine is apart (e), and how far the edge has crossed (t)
@@ -218,15 +246,13 @@ function start() {
     return { k, e: clamp((y - top - vh * .1) / (leave - top - vh * .35)), t: clamp((y - leave) / vh) };
   }
 
-  function plates() {
-    const pad = 10;
-    const seen = [document.querySelector('nav'), ...titles].map(el => el.getBoundingClientRect())
-      .filter((b, i) => !i || (b.bottom > 0 && b.top < h)).slice(0, 3);
-    return [0, 1, 2].flatMap(i => {
-      const b = seen[i];
-      return b ? [b.left - pad, h - b.bottom - pad, b.right + pad, h - b.top + pad].map(v => v * dpr) : [0, 0, 0, 0];
-    });
-  }
+  // Fits a pose into a box on the page
+  const fit = (p, box) => ({
+    ...p,
+    x: box.left + box.width * p.x,
+    y: box.top + box.height * p.y,
+    scale: Math.min(box.width / p.size[0], box.height / p.size[1]),
+  });
 
   const pointer = { x: 0, y: 0, sx: 0, sy: 0 };
   addEventListener('pointermove', e => {
@@ -235,15 +261,31 @@ function start() {
     pointer.y = e.clientY / h * 2 - 1;
   }, { passive: true });
 
-  let clock = 0, boxes;
+  let clock = 0;
 
-  // The sheet between x0 and x1 (pixels), then any number of machines on it
-  function sheet(x0, x1, ground, poses) {
+  // The sheet between x0 and x1 (pixels), then any number of machines in the drawing field
+  function sheet(x0, x1, index, poses) {
+    const ground = index % 2 ? 0 : 1;
     const a = Math.round(x0 * dpr), b = Math.round(x1 * dpr);
     if (b <= a) return;
     gl.scissor(a, 0, b - a, canvas.height);
     gl.clearColor(ground, ground, ground, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    const tint = u => {
+      gl.uniform1f(u.uGround, ground);
+      gl.uniform1f(u.uTime, clock);
+      gl.uniform4f(u.uField, (field.left + field.width / 2) * dpr, (h - field.top - field.height / 2) * dpr, field.width / 2 * dpr, field.height / 2 * dpr);
+      gl.uniform3fv(u.uTintA, TINTS[index][0]);
+      gl.uniform3fv(u.uTintB, TINTS[index][1]);
+    };
+    gl.useProgram(back.p);
+    tint(back.u);
+    gl.bindVertexArray(blank);
+    gl.depthMask(false);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    const l = Math.max(a, Math.round(field.left * dpr)), rgt = Math.min(b, Math.round(field.right * dpr));
+    if (rgt <= l) return;
+    gl.scissor(l, Math.round((h - field.bottom) * dpr), rgt - l, Math.round(field.height * dpr));
     for (const p of poses) {
       const m = models[p.model], r = rotation(p);
       const turn = [0, 1, 2].flatMap(j => [r[0][j], r[1][j], r[2][j]]);
@@ -260,6 +302,7 @@ function start() {
         gl.uniform1f(u.uGround, ground);
       };
       set(fill);
+      tint(fill.u);
       gl.depthMask(true);
       gl.depthFunc(gl.LEQUAL);
       gl.enable(gl.POLYGON_OFFSET_FILL);
@@ -270,14 +313,13 @@ function start() {
       set(line);
       gl.uniform1f(line.u.uDpr, dpr);
       gl.uniform1f(line.u.uReach, p.reach);
-      gl.uniform4fv(line.u.uPlate, boxes);
       gl.depthMask(false);
       gl.enable(gl.BLEND);
       gl.bindVertexArray(m.line);
       for (const hidden of p.small ? [0] : [1, 0]) {
         gl.depthFunc(hidden ? gl.GREATER : gl.LEQUAL);
         gl.uniform1f(line.u.uHidden, hidden);
-        gl.uniform1f(line.u.uWidth, hidden || p.small ? .8 : 1.15);
+        gl.uniform1f(line.u.uWidth, hidden ? .7 : p.small ? .8 : 1);
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, m.edges);
       }
       gl.disable(gl.BLEND);
@@ -285,17 +327,16 @@ function start() {
     }
   }
 
+  // Numbered balloons that match the parts list
   function annotate(p, show) {
-    if (show <= 0 || w <= 700) { callouts.replaceChildren(); return; }
-    const r = rotation(p), on = clamp(show);
-    callouts.innerHTML = NAMES[p.model].map(([name, y, radius, off], i) => {
-      const up = y + off * p.apart, flat = p.model === 2;
-      // The turbine lies down, so its names alternate below and above it
-      const side = i % 2 ? -1 : 1;
+    if (show <= 0) { callouts.replaceChildren(); return; }
+    const r = rotation(p), on = clamp(show), R = 11;
+    callouts.innerHTML = PARTS[p.model].map(([y, radius, off], i) => {
+      // The turbine lies down, so its numbers alternate below and above it
+      const up = y + off * p.apart, flat = p.model === 2, side = i % 2 ? -1 : 1;
       const ax = p.x + (r[0][1] * up + (flat ? 0 : radius)) * p.scale, ay = p.y - (r[1][1] * up - (flat ? side * radius : 0)) * p.scale;
-      const lx = flat ? ax : p.x + p.scale * 2.15, ly = flat ? ay + side * p.scale * .65 : ay;
-      const bx = mix(ax, lx, on), by = mix(ay, ly, on);
-      return `<circle cx="${ax}" cy="${ay}" r="2.5"/><path d="M${ax} ${ay}L${bx} ${by}"/><text x="${flat ? lx : lx + 8}" y="${ly + (flat ? 5 + side * 14 : 5)}" text-anchor="${flat ? 'middle' : 'start'}" opacity="${clamp(show * 3 - 2)}">${name}</text>`;
+      const bx = flat ? ax : p.x + p.scale * 2.15, by = flat ? ay + side * p.scale * .5 : ay;
+      return `<path d="M${ax} ${ay}L${mix(ax, bx, on)} ${mix(ay, by, on)}"/><g opacity="${clamp(show * 3 - 2)}"><circle cx="${flat ? bx : bx + R}" cy="${flat ? by + side * R : by}" r="${R}"/><text x="${flat ? bx : bx + R}" y="${(flat ? by + side * R : by) + 4.5}">${i + 1}</text></g>`;
     }).join('');
   }
 
@@ -307,45 +348,39 @@ function start() {
     if (!still) clock += dt;
     pointer.sx = mix(pointer.sx, still ? 0 : pointer.x, 1 - Math.exp(-dt * 3));
     pointer.sy = mix(pointer.sy, still ? 0 : pointer.y, 1 - Math.exp(-dt * 3));
-    boxes = plates();
 
     const { k, e, t } = locate(y);
-    const g = k % 2 ? 0 : 1, edge = w * (1 - ease(t));
-    const lean = p => ({ ...p, yaw: p.yaw + pointer.sx * (p.model === 2 ? 0 : p.pitch > 80 ? 1.5 : 7), turn: p.turn + (p.model === 2 ? pointer.sx * 6 : 0), pitch: Math.min(90, p.pitch + pointer.sy * 5) });
-    let now = lean(pose(k, ease(e), w, h));
+    const edge = t === 1 ? 0 : w * (1 - ease(t));
+    const lean = p => ({ ...p, yaw: p.yaw + pointer.sx * (p.model === 2 || p.pitch > 80 ? 0 : 5), turn: p.turn + (p.model === 2 ? pointer.sx * 4 : 0), pitch: p.pitch > 80 ? p.pitch : p.pitch + pointer.sy * 3 });
+    let now = lean(fit(POSES[k](ease(e)), field));
 
     if (k === 0) {
       // The plan of the processor tips up into the round while the colour changes
-      if (t > 0) now = blend(now, lean(pose(1, 0, w, h)), ease(clamp(t * 1.15)));
+      if (t > 0) now = blend(now, lean(fit(POSES[1](0), field)), ease(clamp(t * 1.15)));
       if (t > 0) now.cut = mix(.315, 1.4, ease(clamp(t * 1.6 - .6)));
-      sheet(0, edge, 1, [now]);
-      sheet(edge, w, 0, [now]);
+      sheet(0, edge, 0, [now]);
+      sheet(edge, w, 1, [now]);
     } else {
-      sheet(0, edge, g, [now]);
+      sheet(0, edge, k, [now]);
       if (k < 3) {
-        const next = lean(pose(k + 1, 0, w, h));
+        const next = lean(fit(POSES[k + 1](0), field));
         next.cut = mix(-2.8, 2.8, ease(clamp(t * 1.3 - .25)));
-        sheet(edge, w, 1 - g, [next]);
+        sheet(edge, w, k + 1, [next]);
       } else {
-        const tall = w < h, unit = tall ? Math.min(h * .066, w * .18) : Math.min(w * .078, h * .15);
-        const spots = [0, 1, 2].map(i => tall ? [w * .5, h * (.18 + i * .275)] : [w * (1 + i * 2) / 6, h * .42]);
-        sheet(edge, w, 1, FINAL.map((f, i) => lean({ ...f, model: i, x: spots[i][0], y: spots[i][1], scale: unit * f.size, apart: 0, cut: 9, reach: -1, small: true })));
-        labels.forEach((el, i) => {
-          el.style.opacity = clamp(t * 6 - 5);
-          el.style.transform = `translate(${spots[i][0]}px, ${spots[i][1] + unit * (tall ? 1.72 : 2.1)}px) translate(-50%, 0)`;
-        });
+        const boxes = cells.map(c => c.getBoundingClientRect());
+        sheet(edge, w, 4, FINAL.map((f, i) => lean(fit({ ...whole, ...f, model: i, size: [5.4, 6.4], y: .46, reach: -1, small: true }, boxes[i]))));
       }
     }
     annotate(now, k > 0 && t < .02 ? e * 2.2 - 1.2 : 0);
 
-    // Fade text before it slides under the header
-    titles.forEach(el => { el.style.opacity = clamp((el.getBoundingClientRect().top - 60) / 50); });
+    // Text changes along the same edge
+    sheets.forEach((el, i) => {
+      el.style.clipPath = i === k ? `inset(0 ${w - edge}px 0 0)` : i === k + 1 ? `inset(0 0 0 ${edge}px)` : 'inset(0 0 0 100%)';
+    });
 
     const near = k + (t > .5 ? 1 : 0);
     if (near !== current) {
       current = near;
-      document.body.classList.toggle('at-top', near === 0);
-      document.body.classList.toggle('at-end', near === 4);
       links.forEach((l, i) => i === near - 1 ? l.setAttribute('aria-current', 'true') : l.removeAttribute('aria-current'));
     }
   }
@@ -364,6 +399,9 @@ function start() {
     draw(Math.min(ms / 1000, .05));
     if (!calm.matches) requestAnimationFrame(frame);
   }
+  document.body.classList.add('drawn');
+  // A link reached with the keyboard brings its sheet with it
+  sections.forEach((s, i) => s.addEventListener('focusin', () => { if (i !== current) s.scrollIntoView(); }));
   resize();
   new ResizeObserver(() => { resize(); draw(0); }).observe(canvas);
   addEventListener('scroll', () => { if (calm.matches) draw(0); }, { passive: true });
@@ -371,9 +409,7 @@ function start() {
   requestAnimationFrame(frame);
 }
 
-document.body.classList.add('at-top');
 canvas.addEventListener('webglcontextlost', e => e.preventDefault());
 canvas.addEventListener('webglcontextrestored', () => location.reload());
 if (gl) start();
-else document.body.classList.add('flat');
 }
