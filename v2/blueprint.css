@@ -48,6 +48,7 @@ nav a:hover, nav a[aria-current], .index a:hover { --core: #fff; }
 #frame { position: fixed; z-index: 1; inset: var(--head) 0 0 var(--col); border-left: 1px solid var(--rule); pointer-events: none; }
 
 #callouts { position: fixed; z-index: 1; inset: 0; width: 100%; height: 100%; pointer-events: none; fill: none; stroke: #fff; stroke-width: .6; }
+#callouts circle { fill: #fff; stroke: none; }
 #callouts text { fill: #fff; stroke: none; font-size: 13px; text-anchor: middle; }
 
 main { position: relative; z-index: 2; }

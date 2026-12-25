@@ -1,12 +1,13 @@
-/* Kundi Fund blueprints.
+/* Kundi Fund planes.
  *
- * Draws the constructions from models.js in parallel projection, as hairlines
- * with a trace of one colour that grow fainter with depth. The sheet is
- * a fixed grid: text and parts list in one field, drawing in the other.
- * Scrolling opens each construction, then a straight edge crosses the sheet
- * and swaps text, drawing and ground together.
+ * Draws the constructions from models.js: translucent flat planes that turn
+ * slowly on their hinges, each leaving a faint outline where it was a moment
+ * ago. The sheet is a fixed grid: text and parts list in one field, drawing in
+ * the other. Scrolling opens each construction, then a straight edge crosses
+ * the sheet and swaps text, drawing and ground together.
  *
- * Plain WebGL2, no dependencies. */
+ * There are few planes, so they are moved, sorted back to front and projected
+ * here; WebGL2 only fills them. No dependencies. */
 {
 const canvas = document.getElementById('blueprint');
 const callouts = document.getElementById('callouts');
@@ -18,60 +19,20 @@ const area = document.getElementById('frame');
 const cells = [...document.querySelectorAll('.cells a')];
 const links = [...document.querySelectorAll('nav a')];
 
-const LINE_V = `#version 300 es
-precision highp float;
-layout(location = 0) in vec2 aEnd;       // which end, which side
-layout(location = 1) in vec3 aA;
-layout(location = 2) in vec3 aB;
-layout(location = 3) in vec4 aPart;      // travel, spin, kind, weight
-uniform mat3 uTurn;
-uniform vec2 uCentre, uSize;             // pixels
-uniform float uScale, uApart, uSpin, uWidth;
-out vec3 vP;
-out vec2 vAcross;                        // place in the drawing, for the gradient
-out float vSide, vRun, vDepth;
-flat out float vKind, vWeight;
-
-vec3 place(vec3 p) {
-  float a = uSpin * aPart.y, c = cos(a), s = sin(a);
-  p.xz = mat2(c, s, -s, c) * p.xz;
-  p.y += aPart.z == 3. ? p.y * uApart * 1.5 : aPart.x * uApart;
-  return p;
-}
+const VERT = `#version 300 es
+layout(location = 0) in vec2 aPos;       // pixels
+layout(location = 1) in vec4 aColour;
+uniform vec2 uSize;
+out vec4 vColour;
 void main() {
-  vec3 pa = place(aA), pb = place(aB), qa = uTurn * pa, qb = uTurn * pb;
-  vec2 a = vec2(qa.x, -qa.y) * uScale, b = vec2(qb.x, -qb.y) * uScale;
-  float len = max(distance(a, b), 1e-4), w = uWidth * .5 + .75;
-  vec2 d = (b - a) / len;
-  vec2 at = uCentre + mix(a, b, aEnd.x) + d * (aEnd.x - .5) * .5 + vec2(-d.y, d.x) * aEnd.y * w;
-  gl_Position = vec4(at.x / uSize.x * 2. - 1., 1. - at.y / uSize.y * 2., 0, 1);
-  vP = mix(pa, pb, aEnd.x);
-  vAcross = mix(qa.xy, qb.xy, aEnd.x);
-  vDepth = mix(qa.z, qb.z, aEnd.x);
-  vSide = aEnd.y * w;
-  vRun = aEnd.x * len;
-  vKind = aPart.z;
-  vWeight = aPart.w;
+  gl_Position = vec4(aPos.x / uSize.x * 2. - 1., 1. - aPos.y / uSize.y * 2., 0, 1);
+  vColour = aColour;
 }`;
-const LINE_F = `#version 300 es
-precision highp float;
-uniform float uCut, uReach, uWidth, uDpr, uTime;
-uniform vec3 uInk, uTint;
-in vec3 vP;
-in vec2 vAcross;
-in float vSide, vRun, vDepth;
-flat in float vKind, vWeight;
+const FRAG = `#version 300 es
+precision mediump float;
+in vec4 vColour;
 out vec4 colour;
-void main() {
-  if (vP.y > uCut) discard;
-  if (vKind == 2. && max(abs(vP.x), abs(vP.z)) > uReach) discard;
-  float dash = abs(mod(vRun, 26.) - 21.);
-  if (vKind == 1. && (uReach < 0. || (dash < 5. && dash > 1.5))) discard;
-  float ink = clamp((uWidth * .5 + .5 / uDpr - abs(vSide)) * uDpr, 0., 1.);
-  float t = .5 + dot(vAcross, vec2(.24, -.2)) + .12 * sin(uTime * .3 + vAcross.y);
-  vec3 c = mix(uInk, uTint, .85 * smoothstep(.5, 1.1, t));
-  colour = vec4(c, ink * vWeight * mix(.75, 1., smoothstep(-1.3, .7, vDepth)));
-}`;
+void main() { colour = vColour; }`;
 
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const mix = (a, b, t) => a + (b - a) * t;
@@ -88,31 +49,29 @@ function rotation({ pitch, turn, roll, yaw }) {
   return mul(mul(rx(pitch), ry(turn)), mul(rz(roll), ry(yaw)));
 }
 
-/* Poses. scale: pixels per unit; apart: 0 whole, 1 exploded; size: units that
- * must fit the drawing field; cut: nothing above this height is drawn;
- * reach: how far the circuit traces run */
-const whole = { x: .5, y: .5, apart: 0, turn: 0, cut: 9, reach: 0 };
+/* Poses. x, y: centre, as a share of the field; size: units that must fit the
+ * field; scale (added by fit): pixels per unit; apart: 0 whole, 1 open;
+ * shown: how many of the planes have unfolded, 0 to 1 */
+const whole = { x: .5, y: .5, apart: 0, turn: 0, shown: 1 };
 const POSES = [
-  e => ({ ...whole, model: 0, size: [8.4, 8.4], pitch: 90, roll: 0, yaw: 0, reach: 9 }),
-  e => ({ ...whole, model: 0, size: [6.2, 6.6], pitch: 26, roll: 0, yaw: mix(38, 48, e), apart: e }),
-  e => ({ ...whole, model: 1, size: [5.4, 7.6], pitch: 20, roll: -14, yaw: 20, apart: e }),
-  e => ({ ...whole, model: 2, size: [9.2, 6.2], pitch: 22, turn: 32, roll: 66, yaw: 0, apart: e }),
+  e => ({ ...whole, model: 0, size: [6, 6], pitch: 90, roll: 0, yaw: 0 }),
+  e => ({ ...whole, model: 0, size: [6.6, 6.2], x: .47, pitch: mix(40, 30, e), roll: 0, yaw: mix(20, 44, e), apart: e }),
+  e => ({ ...whole, model: 1, size: [5.4, 6.6], pitch: 18, roll: -14, yaw: 20, apart: e }),
+  e => ({ ...whole, model: 2, size: [9, 6.2], pitch: 22, turn: 32, roll: 66, yaw: 0, apart: e }),
 ];
-// Lines are plain ink; one quiet blue fades in towards the lower right. [on white, on black]
-const INK = [[.1, .1, .11], [1, 1, 1]];
-const TINT = [[.25, .45, .86], [.45, .64, 1]];
 const FINAL = [
-  { pitch: 26, turn: 0, roll: 0, yaw: 45 },
-  { pitch: 18, turn: 0, roll: 0, yaw: 20 },
-  { pitch: 22, turn: 32, roll: 60, yaw: 0 },
+  { pitch: 38, turn: 0, roll: 0, yaw: 20, size: [5.4, 6] },
+  { pitch: 18, turn: 0, roll: 0, yaw: 20, size: [4, 5] },
+  { pitch: 22, turn: 32, roll: 60, yaw: 0, size: [4.8, 6] },
 ];
 
-// Where each numbered part is: height on the axis, radius on the page, travel when apart
-const PARTS = [
-  [[.7, 1.42, 1.05], [.35, 1.05, .525], [0, 1.05, 0], [-.35, .75, -.525], [-.7, .2, -1.05]],
-  [[1, .9, 1.15], [.8, .92, .75], [0, .67, -.95], [-1, .92, -1.35]],
-  [[1.2, 1.2, 1.7], [.72, .95, 1], [.15, .7, .15], [-.62, .72, -.75], [-1.25, .9, -1.7]],
-];
+// The opening sheet mixes the colours of the three fields; after that each field keeps to its own
+const hex = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16) / 255);
+const AI = ['#4fc9ee', '#5b87ad', '#8fdcef', '#b9dd5f'].map(hex);
+const BIOTECH = ['#b7db5e', '#8fa851', '#97d98c', '#62cfd8'].map(hex);
+const TECHNOLOGY = ['#fb4159', '#c5384c', '#ee6b58', '#c9b05f'].map(hex);
+const MIXED = ['#b7db5e', '#fb4159', '#4fc9ee', '#ee6b58'].map(hex);
+const PALETTES = [MIXED, AI, BIOTECH, TECHNOLOGY];
 
 function program(vs, fs) {
   const p = gl.createProgram();
@@ -134,30 +93,14 @@ function program(vs, fs) {
   return { p, u };
 }
 
-// One vertex array per layout: sizes in floats, `each` = instanced
-function layout(data, sizes, first, each) {
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-  gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-  const stride = sizes.reduce((a, b) => a + b);
-  let at = 0;
-  sizes.forEach((n, i) => {
-    gl.enableVertexAttribArray(first + i);
-    gl.vertexAttribPointer(first + i, n, gl.FLOAT, false, stride * 4, at * 4);
-    gl.vertexAttribDivisor(first + i, each ? 1 : 0);
-    at += n;
-  });
-  return data.length / stride;
-}
-
 function start() {
-  const { p: prog, u } = program(LINE_V, LINE_F);
-  const models = Models.map(lines => {
-    const array = gl.createVertexArray();
-    gl.bindVertexArray(array);
-    layout(new Float32Array([0, -1, 1, -1, 0, 1, 1, 1]), [2], 0, false);
-    return { array, count: layout(lines, [3, 3, 4], 1, true) };
-  });
+  const { p: prog, u } = program(VERT, FRAG);
   gl.useProgram(prog);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 24, 0);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 24, 8);
   gl.enable(gl.SCISSOR_TEST);
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -199,47 +142,78 @@ function start() {
 
   let clock = 0;
 
+  // The corners of a plane at a time: turned on its hinge, about the axis, and moved with its group
+  function pose(plane, off, time, grow, spin) {
+    const [a, b] = plane.pts, angle = plane.swing * Math.sin(time * plane.pace + plane.phase) + (1 - grow) * 1.4;
+    const d = b.map((v, i) => v - a[i]), len = Math.hypot(...d), [kx, ky, kz] = d.map(v => v / len);
+    const c = Math.cos(angle), s = Math.sin(angle), cs = Math.cos(spin), sn = Math.sin(spin);
+    return plane.pts.map(p => {
+      const x = (p[0] - a[0]) * grow, y = (p[1] - a[1]) * grow, z = (p[2] - a[2]) * grow, k = (kx * x + ky * y + kz * z) * (1 - c);
+      const X = a[0] + x * c + (ky * z - kz * y) * s + kx * k;
+      const Y = a[1] + y * c + (kz * x - kx * z) * s + ky * k;
+      const Z = a[2] + z * c + (kx * y - ky * x) * s + kz * k;
+      return [X * cs - Z * sn, Y + off, X * sn + Z * cs];
+    });
+  }
+
+  // Turns a construction into coloured triangles, furthest first
+  function build(p, palette, ground, out) {
+    const r = rotation(p), faces = [], groups = Models[p.model], count = groups.reduce((n, g) => n + g.planes.length, 0);
+    const see = v => r.map(row => row[0] * v[0] + row[1] * v[1] + row[2] * v[2]);
+    const page = v => [p.x + v[0] * p.scale, p.y - v[1] * p.scale];
+    const vertex = ([x, y], c, a) => out.push(x, y, c[0], c[1], c[2], a);
+    let i = 0;
+    for (const g of groups) for (const plane of g.planes) {
+      const grow = ease(clamp(p.shown * 1.9 - i++ / count * .9));
+      if (grow < .01) continue;
+      const at = time => pose(plane, g.off * p.apart, time, grow, clock * .05).map(see);
+      const now = at(clock);
+      for (let k = 1; k < now.length - 1; k++) faces.push({ pts: [now[0], now[k], now[k + 1]], colour: palette[plane.tone], depth: (now[0][2] + now[k][2] + now[k + 1][2]) / 3 });
+      // The outline it had a moment ago
+      if (!p.small) at(clock - 5).map(page).forEach((a, k, all) => {
+        const b = all[(k + 1) % all.length], len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+        const nx = (a[1] - b[1]) / len * .35, ny = (b[0] - a[0]) / len * .35, q = [[a[0] + nx, a[1] + ny], [a[0] - nx, a[1] - ny], [b[0] + nx, b[1] + ny], [b[0] - nx, b[1] - ny]];
+        for (const j of [0, 1, 2, 2, 1, 3]) vertex(q[j], [.5, .5, .5], .4 * grow);
+      });
+    }
+    faces.sort((a, b) => a.depth - b.depth);
+    for (const { pts: [a, b, c], colour } of faces) {
+      const e = b.map((v, j) => v - a[j]), f = c.map((v, j) => v - a[j]);
+      const n = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]], len = Math.hypot(...n) || 1;
+      const light = Math.abs(n[0] * -.42 + n[1] * .5 + n[2] * .76) / len;
+      const lit = colour.map(v => v * mix(.66, 1.04, light));
+      for (const v of [a, b, c]) vertex(page(v), lit, ground ? .84 : .82);
+    }
+  }
+
   // The sheet between x0 and x1 (pixels), then any number of drawings in the drawing field
   function sheet(x0, x1, index, poses) {
-    const ground = index % 2 ? 0 : 1;
-    const a = Math.round(x0 * dpr), b = Math.round(x1 * dpr);
+    const ground = index % 2 ? 0 : 1, a = Math.round(x0 * dpr), b = Math.round(x1 * dpr);
     if (b <= a) return;
     gl.scissor(a, 0, b - a, canvas.height);
     gl.clearColor(ground, ground, ground, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    const l = Math.max(a, Math.round(field.left * dpr)), rgt = Math.min(b, Math.round(field.right * dpr));
-    if (rgt <= l) return;
-    gl.scissor(l, Math.round((h - field.bottom) * dpr), rgt - l, Math.round(field.height * dpr));
-    for (const p of poses) {
-      const { array, count } = models[p.model], r = rotation(p);
-      gl.uniformMatrix3fv(u.uTurn, false, [0, 1, 2].flatMap(j => [r[0][j], r[1][j], r[2][j]]));
-      gl.uniform2f(u.uCentre, p.x, p.y);
-      gl.uniform2f(u.uSize, w, h);
-      gl.uniform1f(u.uScale, p.scale);
-      gl.uniform1f(u.uApart, p.apart);
-      gl.uniform1f(u.uSpin, clock * .22);
-      gl.uniform1f(u.uTime, clock);
-      gl.uniform1f(u.uCut, p.cut);
-      gl.uniform1f(u.uReach, p.reach);
-      gl.uniform1f(u.uWidth, p.reach < 0 ? .55 : .65);
-      gl.uniform1f(u.uDpr, dpr);
-      gl.uniform3fv(u.uInk, INK[1 - ground]);
-      gl.uniform3fv(u.uTint, TINT[1 - ground]);
-      gl.bindVertexArray(array);
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
-    }
+    const l = Math.max(a, Math.round(field.left * dpr)), r = Math.min(b, Math.round(field.right * dpr));
+    if (r <= l) return;
+    gl.scissor(l, Math.round((h - field.bottom) * dpr), r - l, Math.round(field.height * dpr));
+    const out = [];
+    for (const p of poses) build(p, p.palette || PALETTES[index], ground, out);
+    gl.uniform2f(u.uSize, w, h);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(out), gl.STREAM_DRAW);
+    gl.drawArrays(gl.TRIANGLES, 0, out.length / 6);
   }
 
-  // Numbers that match the parts list
+  // Numbers that match the parts list, led from the middle of each group
   function annotate(p, show) {
     if (show <= 0) { callouts.replaceChildren(); return; }
-    const r = rotation(p), on = clamp(show), R = 11;
-    callouts.innerHTML = PARTS[p.model].map(([y, radius, off], i) => {
-      // The instruments lie down, so their numbers alternate below and above it
-      const up = y + off * p.apart, flat = p.model === 2, side = i % 2 ? -1 : 1;
-      const ax = p.x + (r[0][1] * up + (flat ? 0 : radius)) * p.scale, ay = p.y - (r[1][1] * up - (flat ? side * radius : 0)) * p.scale;
-      const bx = flat ? ax : p.x + p.scale * 2.15, by = flat ? ay + side * p.scale * .5 : ay;
-      return `<path d="M${ax} ${ay}L${mix(ax, bx, on)} ${mix(ay, by, on)}"/><g opacity="${clamp(show * 3 - 2)}"><text x="${flat ? bx : bx + R}" y="${(flat ? by + side * R : by) + 4.5}">${i + 1}</text></g>`;
+    const r = rotation(p), on = clamp(show), flat = p.model === 2;
+    callouts.innerHTML = Models[p.model].map(({ planes, off }, i) => {
+      const all = planes.flatMap(q => pose(q, off * p.apart, clock, 1, clock * .05));
+      const mid = [0, 1, 2].map(k => all.reduce((s, v) => s + v[k], 0) / all.length);
+      const [ax, ay] = [0, 1].map(k => (k ? p.y : p.x) + (k ? -1 : 1) * p.scale * (r[k][0] * mid[0] + r[k][1] * mid[1] + r[k][2] * mid[2]));
+      // The sequence lies down, so its numbers alternate below and above it
+      const side = i % 2 ? -1 : 1, bx = flat ? ax : p.x + p.scale * 2.75, by = flat ? ay + side * p.scale * 1.75 : ay;
+      return `<circle cx="${ax}" cy="${ay}" r="1.5"/><path d="M${ax} ${ay}L${mix(ax, bx, on)} ${mix(ay, by, on)}"/><text x="${flat ? bx : bx + 12}" y="${(flat ? by + side * 12 : by) + 4.5}" opacity="${clamp(show * 3 - 2)}">${i + 1}</text>`;
     }).join('');
   }
 
@@ -266,11 +240,11 @@ function start() {
       sheet(0, edge, k, [now]);
       if (k < 3) {
         const next = lean(fit(POSES[k + 1](0), field));
-        next.cut = mix(-1.8, 3.7, ease(clamp(t * 1.5 - .15)));
+        next.shown = clamp(t * 1.5 - .3);
         sheet(edge, w, k + 1, [next]);
       } else {
         const boxes = cells.map(c => c.getBoundingClientRect());
-        sheet(edge, w, 4, FINAL.map((f, i) => lean(fit({ ...whole, ...f, model: i, size: [5.4, 6.4], y: .46, reach: -1 }, boxes[i]))));
+        sheet(edge, w, 4, FINAL.map((f, i) => lean(fit({ ...whole, ...f, model: i, y: .46, small: true, palette: PALETTES[i + 1] }, boxes[i]))));
       }
     }
     annotate(now, k > 0 && t < .02 ? e * 2.2 - 1.2 : 0);
