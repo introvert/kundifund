@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Kundi Fund</title>
-<meta name="claude:search" content="Landing page for Kundi Fund, an investor in AI, biotech and technology. A white and black drawing sheet on a fixed grid: a text column with a numbered list beside abstract 3D constructions of translucent, folded, coloured planes, drawn in WebGL, that turn slowly on their hinges and open up as you scroll.">
+<meta name="claude:search" content="Landing page for Kundi Fund, an investor in AI, biotech and technology. A white and black drawing sheet on a fixed grid: a text column with a numbered list beside a 3D sphere of random points joined by fine lines, drawn in WebGL, inside which smaller connected spheres appear as a network, a group of cells and an orbiting system as you scroll.">
 <meta name="description" content="Kundi Fund invests in AI, biotech and technology.">
 <link rel="canonical" href="https://kundi.com/v2/">
 <meta property="og:url" content="https://kundi.com/v2/">
@@ -13,11 +13,11 @@
 <meta name="theme-color" content="#ffffff">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
 <link rel="preload" href="../fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="blueprint.css">
+<link rel="stylesheet" href="sheet.css">
 </head>
 <body>
 
-<canvas id="blueprint" aria-hidden="true"></canvas>
+<canvas id="drawing" aria-hidden="true"></canvas>
 <svg id="callouts" aria-hidden="true"></svg>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -103,7 +103,7 @@
   </div></section>
 </main>
 
-<script src="models.js"></script>
-<script src="blueprint.js"></script>
+<script src="sphere.js"></script>
+<script src="sheet.js"></script>
 </body>
 </html>
