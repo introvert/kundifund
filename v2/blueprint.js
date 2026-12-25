@@ -1,7 +1,7 @@
 /* Kundi Fund blueprints.
  *
  * Draws the constructions from models.js in parallel projection, as hairlines
- * that carry a soft colour gradient and grow fainter with depth. The sheet is
+ * with a trace of one colour that grow fainter with depth. The sheet is
  * a fixed grid: text and parts list in one field, drawing in the other.
  * Scrolling opens each construction, then a straight edge crosses the sheet
  * and swaps text, drawing and ground together.
@@ -56,7 +56,7 @@ void main() {
 const LINE_F = `#version 300 es
 precision highp float;
 uniform float uCut, uReach, uWidth, uDpr, uTime;
-uniform vec3 uTintA, uTintB, uTintC;
+uniform vec3 uInk, uTint;
 in vec3 vP;
 in vec2 vAcross;
 in float vSide, vRun, vDepth;
@@ -69,8 +69,8 @@ void main() {
   if (vKind == 1. && (uReach < 0. || (dash < 5. && dash > 1.5))) discard;
   float ink = clamp((uWidth * .5 + .5 / uDpr - abs(vSide)) * uDpr, 0., 1.);
   float t = .5 + dot(vAcross, vec2(.24, -.2)) + .12 * sin(uTime * .3 + vAcross.y);
-  vec3 c = mix(mix(uTintA, uTintB, smoothstep(0., .5, t)), uTintC, smoothstep(.5, 1., t));
-  colour = vec4(c, ink * vWeight * mix(.6, 1., smoothstep(-1.3, .7, vDepth)));
+  vec3 c = mix(uInk, uTint, .85 * smoothstep(.5, 1.1, t));
+  colour = vec4(c, ink * vWeight * mix(.75, 1., smoothstep(-1.3, .7, vDepth)));
 }`;
 
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
@@ -98,25 +98,20 @@ const POSES = [
   e => ({ ...whole, model: 1, size: [5.4, 7.6], pitch: 20, roll: -14, yaw: 20, apart: e }),
   e => ({ ...whole, model: 2, size: [9.2, 6.2], pitch: 22, turn: 32, roll: 66, yaw: 0, apart: e }),
 ];
-// Three colours along each drawing: strong enough for a hairline on its ground
-const TINTS = [
-  [[.93, .33, .2], [.72, .3, .5], [.12, .4, .9]],
-  [[.52, .68, 1], [.45, .87, 1], [.52, 1, .8]],
-  [[0, .55, .5], [.3, .6, .22], [.88, .5, 0]],
-  [[1, .78, .42], [1, .58, .48], [1, .55, .8]],
-];
-const ON_WHITE = [[.12, .4, .9], [.05, .52, .66], [0, .6, .45]], EMBER = [[.9, .5, .05], [.9, .32, .22], [.82, .2, .45]];
+// Lines are plain ink; one quiet blue fades in towards the lower right. [on white, on black]
+const INK = [[.1, .1, .11], [1, 1, 1]];
+const TINT = [[.25, .45, .86], [.45, .64, 1]];
 const FINAL = [
-  { pitch: 26, turn: 0, roll: 0, yaw: 45, tint: ON_WHITE },
-  { pitch: 18, turn: 0, roll: 0, yaw: 20, tint: TINTS[2] },
-  { pitch: 22, turn: 32, roll: 60, yaw: 0, tint: EMBER },
+  { pitch: 26, turn: 0, roll: 0, yaw: 45 },
+  { pitch: 18, turn: 0, roll: 0, yaw: 20 },
+  { pitch: 22, turn: 32, roll: 60, yaw: 0 },
 ];
 
 // Where each numbered part is: height on the axis, radius on the page, travel when apart
 const PARTS = [
-  [[.7, 1.35, 1.05], [.35, 1.35, .525], [0, 1.35, 0], [-.35, 1.35, -.525], [-.7, 1.35, -1.05]],
-  [[1.12, .95, 1.3], [.6, .8, .95], [-.6, .5, -.95], [-1.12, 1, -1.3]],
-  [[1.2, 1.2, 1.7], [.72, .95, 1], [.15, .65, .15], [-.62, .62, -.75], [-1.25, .9, -1.7]],
+  [[.7, 1.42, 1.05], [.35, 1.05, .525], [0, 1.05, 0], [-.35, .75, -.525], [-.7, .2, -1.05]],
+  [[1, .9, 1.15], [.8, .92, .75], [0, .67, -.95], [-1, .92, -1.35]],
+  [[1.2, 1.2, 1.7], [.72, .95, 1], [.15, .7, .15], [-.62, .72, -.75], [-1.25, .9, -1.7]],
 ];
 
 function program(vs, fs) {
@@ -216,7 +211,7 @@ function start() {
     if (rgt <= l) return;
     gl.scissor(l, Math.round((h - field.bottom) * dpr), rgt - l, Math.round(field.height * dpr));
     for (const p of poses) {
-      const { array, count } = models[p.model], r = rotation(p), tint = p.tint || TINTS[index];
+      const { array, count } = models[p.model], r = rotation(p);
       gl.uniformMatrix3fv(u.uTurn, false, [0, 1, 2].flatMap(j => [r[0][j], r[1][j], r[2][j]]));
       gl.uniform2f(u.uCentre, p.x, p.y);
       gl.uniform2f(u.uSize, w, h);
@@ -226,17 +221,16 @@ function start() {
       gl.uniform1f(u.uTime, clock);
       gl.uniform1f(u.uCut, p.cut);
       gl.uniform1f(u.uReach, p.reach);
-      gl.uniform1f(u.uWidth, p.reach < 0 ? .45 : .55);
+      gl.uniform1f(u.uWidth, p.reach < 0 ? .55 : .65);
       gl.uniform1f(u.uDpr, dpr);
-      gl.uniform3fv(u.uTintA, tint[0]);
-      gl.uniform3fv(u.uTintB, tint[1]);
-      gl.uniform3fv(u.uTintC, tint[2]);
+      gl.uniform3fv(u.uInk, INK[1 - ground]);
+      gl.uniform3fv(u.uTint, TINT[1 - ground]);
       gl.bindVertexArray(array);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
     }
   }
 
-  // Numbered balloons that match the parts list
+  // Numbers that match the parts list
   function annotate(p, show) {
     if (show <= 0) { callouts.replaceChildren(); return; }
     const r = rotation(p), on = clamp(show), R = 11;
@@ -245,7 +239,7 @@ function start() {
       const up = y + off * p.apart, flat = p.model === 2, side = i % 2 ? -1 : 1;
       const ax = p.x + (r[0][1] * up + (flat ? 0 : radius)) * p.scale, ay = p.y - (r[1][1] * up - (flat ? side * radius : 0)) * p.scale;
       const bx = flat ? ax : p.x + p.scale * 2.15, by = flat ? ay + side * p.scale * .5 : ay;
-      return `<path d="M${ax} ${ay}L${mix(ax, bx, on)} ${mix(ay, by, on)}"/><g opacity="${clamp(show * 3 - 2)}"><circle cx="${flat ? bx : bx + R}" cy="${flat ? by + side * R : by}" r="${R}"/><text x="${flat ? bx : bx + R}" y="${(flat ? by + side * R : by) + 4.5}">${i + 1}</text></g>`;
+      return `<path d="M${ax} ${ay}L${mix(ax, bx, on)} ${mix(ay, by, on)}"/><g opacity="${clamp(show * 3 - 2)}"><text x="${flat ? bx : bx + R}" y="${(flat ? by + side * R : by) + 4.5}">${i + 1}</text></g>`;
     }).join('');
   }
 
