@@ -153,7 +153,7 @@ function stops(aspect) {
   return [
     { pos: map, amp: [1, 1, 1], rough: [1, 1, 1], base: 1, at: [0, 0], dist: tall ? 11.5 : 9.4, pitch: 90, yaw: 0, shift: [0, tall ? .16 : 0], lift: .12 },
     visit(0, 14, 44), visit(1, -24, 44), visit(2, 32, 53),
-    { pos: row, amp: [1, 1, 1], rough: [0, 0, 0], base: 0, at: [0, 0], dist: tall ? Math.max(24.5, 8.4 / aspect) : Math.max(12.5, 21 / aspect), pitch: 90, yaw: 0, shift: [0, .05], lift: .12 },
+    { pos: row, amp: [1, 1, 1], rough: [0, 0, 0], base: 0, at: [0, 0], dist: tall ? Math.max(26.5, 9 / aspect) : Math.max(12.5, 21 / aspect), pitch: 90, yaw: 0, shift: [0, tall ? .07 : .05], lift: .12 },
   ];
 }
 

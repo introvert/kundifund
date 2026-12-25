@@ -70,6 +70,8 @@ main p { font-size: clamp(17px, 1.35vw, 22px); font-weight: 400; line-height: 1.
   position: absolute; left: 0; top: 0; padding: 12px;
   font-size: clamp(17px, 1.5vw, 24px); will-change: transform;
 }
+.contact { min-height: 44px; display: flex; align-items: center; font-size: 17px; }
+
 /* Without WebGL the labels fall back to a plain list. */
 .flat .peak { position: static; padding-left: 0; }
 
@@ -78,6 +80,7 @@ main p { font-size: clamp(17px, 1.35vw, 22px); font-weight: 400; line-height: 1.
   .mark { position: fixed; top: 12px; left: var(--gutter); }
   nav { margin-left: -9px; }
   section > div { padding-bottom: 104px; }
+  body:not(.flat) #fields > div { padding-bottom: 14px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
