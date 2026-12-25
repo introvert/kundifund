@@ -1,11 +1,10 @@
 /* Kundi Fund sheet.
  *
- * Draws the spheres from sphere.js as fine lines between drifting points, with
+ * Draws the shapes from shapes.js as fine lines between drifting points, with
  * a few faint planes that light up and fade as if clouds passed over them. The
- * page is a fixed grid: text and parts list in one field, drawing in the
- * other. The large shell stays throughout. Scrolling lets each field's spheres
- * appear inside it, then a straight edge crosses the page and swaps text and
- * ground while they withdraw and the next ones form.
+ * page is a fixed grid: text and parts list in one field, one object in the
+ * other. Scrolling turns the object, then a straight edge crosses the page and
+ * swaps text, ground and object at once.
  *
  * There are few points, so they are moved, sorted and projected here; WebGL2
  * only fills the result. No dependencies. */
@@ -38,7 +37,6 @@ void main() { colour = vColour; }`;
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const mix = (a, b, t) => a + (b - a) * t;
 const ease = t => t * t * t * (t * (t * 6 - 15) + 10);
-const blend = (a, b, t) => Object.fromEntries(Object.keys(a).map(k => [k, typeof a[k] === 'number' ? mix(a[k], b[k], t) : a[k]]));
 
 // Columns of Rx(pitch) * Ry(turn) * Rz(roll) * Ry(yaw), in degrees
 function rotation({ pitch, turn, roll, yaw }) {
@@ -50,17 +48,15 @@ function rotation({ pitch, turn, roll, yaw }) {
   return mul(mul(rx(pitch), ry(turn)), mul(rz(roll), ry(yaw)));
 }
 
-/* Poses. form: which spheres stand inside the shell; open: how many of them
- * have appeared, 0 to 1; x, y: centre, as a share of the field; size: units
+/* Poses, one for each shape. x, y: centre, as a share of the field; size: units
  * that must fit the field; scale (added by fit): pixels per unit */
-const whole = { x: .5, y: .5, turn: 0, roll: 0, yaw: 0, open: 1 };
+const whole = { x: .5, y: .5, turn: 0, roll: 0, yaw: 0, pitch: 0, size: 3 };
 const POSES = [
-  e => ({ ...whole, form: 0, size: 3.1, pitch: 18 }),
-  e => ({ ...whole, form: 1, size: mix(3.1, 2.8, e), pitch: mix(16, 12, e) }),
-  e => ({ ...whole, form: 2, size: mix(3.1, 2.8, e), pitch: mix(14, 20, e) }),
-  e => ({ ...whole, form: 3, size: mix(3.1, 2.8, e), pitch: mix(20, 34, e) }),
+  e => ({ ...whole, form: 0, pitch: 16 }),
+  e => ({ ...whole, form: 1, pitch: mix(24, 14, e), yaw: e * 50 }),
+  e => ({ ...whole, form: 2, pitch: mix(16, 6, e), yaw: e * 50 }),
+  e => ({ ...whole, form: 3, pitch: mix(16, 26, e), yaw: e * 50 }),
 ];
-const FINAL = [12, 20, 34];         // pitch of the three small drawings
 
 // Quiet tints for the planes. The opening sheet holds all three; each field keeps to its own.
 const hex = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16) / 255);
@@ -112,7 +108,7 @@ function start() {
     field = area.getBoundingClientRect();
   }
 
-  // Where the page is: screen k, how far its spheres have appeared (e), and how far the edge has crossed (t)
+  // Where the page is: screen k, how far its object has turned (e), and how far the edge has crossed (t)
   function locate(y) {
     let k = 0;
     while (k < 4 && y >= sections[k + 1]?.offsetTop) k++;
@@ -138,7 +134,7 @@ function start() {
 
   let clock = 0, rise = 0;
 
-  // A function from the space of the shell to the page: [x, y, depth]
+  // A function from the space of a shape to the page: [x, y, depth]
   function eye(p) {
     const r = rotation(p), spin = clock * .05, cs = Math.cos(spin), sn = Math.sin(spin);
     return ([a, y, b]) => {
@@ -147,75 +143,31 @@ function start() {
     };
   }
 
-  // The drifting points of a mesh, turned about a tilted axis, sized and seated
-  function settle({ points, wander }, seat, radius, turn, tilt) {
-    const c = Math.cos(turn), s = Math.sin(turn), d = Math.cos(tilt), e = Math.sin(tilt);
-    return points.map((p, i) => {
-      const { way, far, pace, phase } = wander[i], drift = far * Math.sin(clock * pace + phase);
-      const [x, y, z] = p.map((v, k) => v + way[k] * drift), X = x * c - z * s, Z = x * s + z * c;
-      return [seat[0] + (X * d - y * e) * radius, seat[1] + (X * e + y * d) * radius, seat[2] + Z * radius];
-    });
-  }
-
-  // Where each body of a form is and how far it has appeared; they rise from the middle, one after another
-  function bodies(p) {
-    const all = Spheres.forms[p.form].bodies, out = [];
-    all.forEach((b, i) => {
-      let grow = ease(clamp(p.open * 1.8 - i / all.length * .8)) * ease(clamp(rise * 2 - 1));
-      if (b.pulse) grow *= ease(clamp(.62 + .9 * Math.sin(clock * .22 + i * 1.05)));
-      let seat = b.seat.map(v => v * mix(.35, 1, grow));
-      if (b.moon !== undefined) {
-        const a = clock * .3 + b.start, m = out[b.moon].seat;
-        seat = [m[0] + Math.cos(a) * b.orbit * grow, m[1] + Math.sin(a) * b.orbit * .35 * grow, m[2] + Math.sin(a) * b.orbit * grow];
-      }
-      out.push({ ...b, seat, grow });
-    });
-    return out;
-  }
-
   // Turns a pose into coloured triangles: planes, then lines, then points
   function build(p, palette, ground, out) {
     const see = eye(p), ink = ground ? .08 : 1, c = [ink, ink, ink], small = p.small, half = small ? .28 : .35;
     const vertex = (x, y, c, a) => out.push(x, y, c[0], c[1], c[2], a);
     const near = z => clamp((z + 1.05) / 2.1);
-    const planes = [], dots = [], strokes = [];
-    const stroke = (a, b, k) => strokes.push([a, b, k]);
 
-    // The shell steps back as the spheres inside it appear
-    const { shell, body, forms } = Spheres, calmness = mix(1, .5, p.form ? p.open : 0);
-    const skin = settle(shell, [0, 0, 0], 1, 0, 0).map(see);
-    shell.faces.forEach(f => {
-      const [x, y, w] = [0, 1, 2].map(k => f.reduce((s, i) => s + shell.points[i][k], 0));
-      const cloud = Math.sin(x * 1.1 + clock * .13) + Math.sin(y * 1.3 - clock * .1 + 1) + Math.sin(w * 1.2 + clock * .08 + 2);
-      const hue = Math.sin(x * .8 - w * .7 + clock * .05);
-      planes.push([f.map(i => skin[i]), palette[hue > .35 ? 1 : hue < -.35 ? 2 : 0], clamp((cloud - .5) / 1.7) * .5 * calmness * clamp(rise * 2 - 1)]);
+    const { points, faces, lines, wander } = Shapes[p.form];
+    const at = points.map((q, i) => {
+      const { way, far, pace, phase } = wander[i], drift = far * Math.sin(clock * pace + phase);
+      return see(q.map((v, k) => v + way[k] * drift));
     });
-    shell.lines.forEach(([i, j], n) => {
+    const planes = faces.map(f => {
+      const [x, y, z] = [0, 1, 2].map(k => f.reduce((s, i) => s + points[i][k], 0));
+      const cloud = Math.sin(x * 1.1 + clock * .13) + Math.sin(y * 1.3 - clock * .1 + 1) + Math.sin(z * 1.2 + clock * .08 + 2);
+      const hue = Math.sin(x * .8 - z * .7 + clock * .05);
+      return [f.map(i => at[i]), palette[hue > .35 ? 1 : hue < -.35 ? 2 : 0], clamp((cloud - .1) / 2) * .36 * clamp(rise * 2 - 1)];
+    });
+    // On loading, each line grows from one point to the other
+    const strokes = lines.map(([i, j], n) => {
       const g = ease(clamp(rise * 2.2 - (n * .618 % 1) * 1.2));
-      if (g > .01) stroke(skin[i], skin[j].map((v, k) => mix(skin[i][k], v, g)), .75 * calmness);
+      return [at[i], at[j].map((v, k) => mix(at[i][k], v, g)), .8];
     });
-    skin.forEach(v => dots.push([v, 1.5 * clamp(rise * 3), mix(.4, 1, calmness)]));
 
-    // The spheres inside, each turning its own way
-    const placed = bodies(p), at = placed.map((b, i) => b.grow < .01 ? null : settle(body, b.seat, b.r * b.grow, clock * (i % 2 ? -.12 : .1) + i, i * 1.3).map(see));
-    placed.forEach((b, i) => {
-      if (!at[i]) return;
-      const tint = palette[Math.max(0, b.part) % 3];
-      body.faces.forEach((f, n) => planes.push([f.map(k => at[i][k]), tint, b.grow * (.07 + .2 * Math.max(0, Math.sin(clock * .2 + n * 2.4 + i)))]));
-      body.lines.forEach(([j, k]) => stroke(at[i][j], at[i][k], .8 * b.grow));
-      if (b.r > .1) at[i].forEach(v => dots.push([v, 1.1, b.grow]));
-    });
-    // Lines between them, drawn out from the first to the second
-    for (const [a, b, n] of forms[p.form].links) if (at[a] && at[b]) {
-      const g = placed[a].grow * placed[b].grow;
-      for (let k = 0; k < n; k++) {
-        const i = (k * 5 + a) % body.points.length;
-        stroke(at[a][i], at[b][i].map((v, q) => mix(at[a][i][q], v, g)), .62 * g);
-      }
-    }
-
-    planes.map(q => [q, q[0][0][2] + q[0][1][2] + q[0][2][2]]).sort((a, b) => a[1] - b[1]).forEach(([[pts, tint, a], z]) => {
-      if (a > .004) for (const v of pts) vertex(v[0], v[1], tint, a * mix(.6, 1.2, near(z / 3)));
+    planes.map(q => [q, q[0][0][2] + q[0][1][2] + q[0][2][2]]).sort((a, b) => a[1] - b[1]).forEach(([[corners, tint, a], z]) => {
+      if (a > .004) for (const v of corners) vertex(v[0], v[1], tint, a * mix(.6, 1.2, near(z / 3)));
     });
     for (const [a, b, k] of strokes) {
       const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -224,8 +176,8 @@ function start() {
       vertex(a[0] + nx, a[1] + ny, c, A); vertex(a[0] - nx, a[1] - ny, c, A); vertex(b[0] + nx, b[1] + ny, c, B);
       vertex(b[0] + nx, b[1] + ny, c, B); vertex(a[0] - nx, a[1] - ny, c, A); vertex(b[0] - nx, b[1] - ny, c, B);
     }
-    for (const [[x, y, z], r, k] of dots) {
-      const size = r * (small ? .55 : 1) * mix(.55, 1, near(z)), a = k * mix(.3, 1, near(z));
+    for (const [x, y, z] of at) {
+      const size = (small ? .8 : 1.5) * clamp(rise * 3) * mix(.55, 1, near(z)), a = mix(.3, 1, near(z));
       for (let q = 0; q < 6; q++) for (const [d, e] of [[0, 0], [q, 1], [q + 1, 1]]) vertex(x + Math.cos(d * Math.PI / 3) * size * e, y + Math.sin(d * Math.PI / 3) * size * e, c, a);
     }
   }
@@ -247,21 +199,15 @@ function start() {
     gl.drawArrays(gl.TRIANGLES, 0, out.length / 6);
   }
 
-  // Numbers that match the parts list, each led from the middle of its part to a column at the side
-  let seats = [];
-  function annotate(p, show, dt) {
-    if (show <= 0) { callouts.replaceChildren(); seats = []; return; }
-    const see = eye(p), all = bodies(p), on = clamp(show), gap = 26, x = p.x + p.scale * 1.28;
-    const mids = Array.from({ length: Math.max(...all.map(b => b.part)) + 1 }, (_, g) => {
-      const own = all.filter(b => b.part === g);
-      return see([0, 1, 2].map(k => own.reduce((s, b) => s + b.seat[k], 0) / own.length));
-    });
-    // Keep the numbers apart, and let them glide when their order changes
-    const order = mids.map((m, g) => ({ g, y: m[1] })).sort((a, b) => a.y - b.y);
-    order.forEach((o, i) => { if (i) o.y = Math.max(o.y, order[i - 1].y + gap); });
-    for (const { g, y } of order) seats[g] = seats[g] === undefined ? y : mix(seats[g], y, 1 - Math.exp(-dt * 3));
-    callouts.innerHTML = mids.map(([ax, ay], g) =>
-      `<path d="M${ax} ${ay}L${mix(ax, x - 24, on)} ${mix(ay, seats[g], on)}H${mix(ax, x, on)}"/><text x="${x + 12}" y="${seats[g] + 4.5}" opacity="${clamp(show * 3 - 2)}">${g + 1}</text>`).join('');
+  // Numbers that match the parts list, evenly spaced from the top of the object to the bottom
+  function annotate(p, show) {
+    if (show <= 0) { callouts.replaceChildren(); return; }
+    const { points, parts } = Shapes[p.form], see = eye(p), top = Math.max(...points.map(q => q[1]));
+    const on = ease(clamp(show)), x = p.x + p.scale * 1.28;
+    callouts.innerHTML = Array.from({ length: parts }, (_, i) => {
+      const [, y] = see([0, top * (1 - (2 * i + 1) / parts), 0]);
+      return `<path d="M${x - p.scale * .24 * on} ${y}H${x}"/><text x="${x + 12}" y="${y + 4.5}" opacity="${clamp(show * 3 - 2)}">${i + 1}</text>`;
+    }).join('');
   }
 
   let y = null, current = -1;
@@ -277,20 +223,15 @@ function start() {
     const { k, e, t } = locate(y);
     const edge = t === 1 ? 0 : w * (1 - ease(t));
     const lean = p => ({ ...p, yaw: p.yaw + pointer.sx * 8, pitch: p.pitch + pointer.sy * 5 });
-    let now = lean(fit(POSES[k](ease(e)), field));
-    if (k) now.open = mix(.5, 1, clamp(e * 1.4));
-
+    const now = lean(fit(POSES[k](ease(e)), field));
+    sheet(0, edge, k, [now]);
     if (k < 3) {
-      // First the old spheres withdraw, then the first of the new ones appear
-      if (t > 0) now = { ...blend(now, lean(fit(POSES[k + 1](0), field)), ease(t)), form: t < .5 ? k : k + 1, open: t < .5 ? 1 - t * 2 : t - .5 };
-      sheet(0, edge, k, [now]);
-      sheet(edge, w, k + 1, [now]);
+      sheet(edge, w, k + 1, [lean(fit(POSES[k + 1](0), field))]);
     } else {
-      sheet(0, edge, k, [now]);
       const boxes = cells.map(c => c.getBoundingClientRect());
-      sheet(edge, w, 4, FINAL.map((pitch, i) => lean(fit({ ...whole, form: i + 1, y: .46, size: 2.7, pitch, small: true, palette: PALETTES[i + 1] }, boxes[i]))));
+      sheet(edge, w, 4, boxes.map((box, i) => lean(fit({ ...POSES[i + 1](1), y: .46, size: 2.7, small: true, palette: PALETTES[i + 1] }, box))));
     }
-    annotate(now, k > 0 && t < .02 ? e * 2.2 - 1.2 : 0, dt);
+    annotate(now, k > 0 && t < .02 ? e * 2.2 - .8 : 0);
 
     // Text changes along the same edge
     sheets.forEach((el, i) => {
