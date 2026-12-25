@@ -57,7 +57,7 @@ const Models = (() => {
     const r = .68, tips = [[r, 0, 0], [0, 0, r], [-r, 0, 0], [0, 0, -r]];
     return bake([
       { off: 1.7, lines: at(1.2, [...circle(1.15), ...circle(.95)]) },
-      { off: 1.0, spin: .5, lines: at(.72, [...ngon(3, .92), ...ngon(3, .92, TAU / 2)]) },
+      { off: 1.0, spin: .5, lines: at(.72, [...circle(.92), ...ngon(3, .92)]) },
       { off: .15, spin: -.4, lines: [...circle(.6, .55), ...circle(.6, -.25), ...times(8, i => [polar(.6, i / 8 * TAU, .55), polar(.6, i / 8 * TAU, -.25)])] },
       { off: -.75, spin: .6, lines: at(-.62, [...loop(tips), ...tips.flatMap(p => [[p, [0, r, 0]], [p, [0, -r, 0]]])]) },
       { off: -1.7, spin: -.3, lines: at(-1.25, [...circle(.85), ...ngon(4, .85), ...circle(.601)]) },
