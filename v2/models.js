@@ -1,194 +1,128 @@
-/* The three machines, built from polygons.
+/* Three abstract constructions, made only of line segments.
  *
- * Every model stands on the y axis. A part carries an `off` (where it goes
- * when the machine comes apart) and a `spin` (its speed about the y axis).
- * Hidden edges are dotted unless the part is `quiet`, for dense parts.
- * bake() turns polygons into fill triangles and into edges; each edge keeps
- * the normals of its two faces so that the shader can find silhouettes. */
+ * Each stands on the y axis and is a list of parts. A part has an `off` (where
+ * it goes when the construction opens), a `spin` (its speed about the y axis)
+ * and a `weight` (how strongly it is drawn, 0 to 1). */
 const Models = (() => {
   const TAU = Math.PI * 2;
-  const CREASE = 1, SMOOTH = 0, AXIS = 2, TRACE = 3, QUIET = 4;
+  const LINE = 0, AXIS = 1, FIELD = 2, STRETCH = 3;   // STRETCH lines grow with the gaps between parts
+  const OPEN = 1.5;                                   // how much those gaps grow
 
-  // ---- shapes: each returns a list of polygons ----
-  const prism = (pts, y0, y1) => [
-    pts.map(([x, z]) => [x, y1, z]),
-    pts.map(([x, z]) => [x, y0, z]).reverse(),
-    ...pts.map(([x, z], i) => {
-      const [u, w] = pts[(i + 1) % pts.length];
-      return [[x, y0, z], [u, y0, w], [u, y1, w], [x, y1, z]];
-    }),
-  ];
-  const box = (x, y, z, w, h, d) => prism([[x - w / 2, z - d / 2], [x + w / 2, z - d / 2], [x + w / 2, z + d / 2], [x - w / 2, z + d / 2]], y, y + h);
-  // Revolves [radius, y] points about the y axis
-  const lathe = (profile, n = 64) => {
-    const at = ([r, y], i) => [r * Math.cos(i / n * TAU), y, r * Math.sin(i / n * TAU)];
-    const out = [];
-    for (let k = 0; k < profile.length - 1; k++) for (let i = 0; i < n; i++) {
-      const a = profile[k], b = profile[k + 1], q = [at(a, i), at(a, i + 1), at(b, i + 1), at(b, i)];
-      if (a[0] < 1e-6) q.splice(1, 1); else if (b[0] < 1e-6) q.splice(2, 1);
-      out.push(q);
-    }
-    return out;
-  };
-  const ring = (r0, r1, y0, y1, n) => lathe([[r0, y0], [r1, y0], [r1, y1], [r0, y1], [r0, y0]], n);
-  const disc = (r, y0, y1, n) => lathe([[0, y0], [r, y0], [r, y1], [0, y1]], n);
-  const move = (polys, x, y, z) => polys.map(p => p.map(v => [v[0] + x, v[1] + y, v[2] + z]));
-  const around = (n, make) => Array.from({ length: n }, (_, i) => {
-    const a = i / n * TAU, c = Math.cos(a), s = Math.sin(a);
-    return make(i).map(p => p.map(([x, y, z]) => [x * c - z * s, y, x * s + z * c]));
-  }).flat();
-  // A thin twisted blade pointing along +x
-  const blade = (r0, r1, y, chord0, chord1, twist0, twist1, steps = 5) => {
-    const rail = side => Array.from({ length: steps + 1 }, (_, i) => {
-      const t = i / steps, c = (chord0 + (chord1 - chord0) * t) / 2 * side, a = twist0 + (twist1 - twist0) * t;
-      return [r0 + (r1 - r0) * t, y + c * Math.cos(a), c * Math.sin(a) + .1 * t * t * (r1 - r0)];
-    });
-    const a = rail(-1), b = rail(1);
-    return a.slice(1).map((_, i) => [a[i], a[i + 1], b[i + 1], b[i]]);
-  };
-  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-  const unit = v => { const l = Math.hypot(...v) || 1; return v.map(c => c / l); };
-  const tube = (path, r, n = 10) => {
-    const rings = path.map((p, i) => {
-      const q = path[Math.min(i + 1, path.length - 1)], o = path[Math.max(i - 1, 0)];
-      const t = unit(q.map((c, k) => c - o[k])), u = unit(cross(t, Math.abs(t[1]) > .9 ? [1, 0, 0] : [0, 1, 0])), v = cross(t, u);
-      return Array.from({ length: n }, (_, k) => {
-        const a = k / n * TAU, c = Math.cos(a) * r, s = Math.sin(a) * r;
-        return p.map((x, j) => x + u[j] * c + v[j] * s);
-      });
-    });
-    const out = [rings[0].slice().reverse(), rings[rings.length - 1]];
-    for (let i = 0; i < rings.length - 1; i++) for (let k = 0; k < n; k++) {
-      const m = (k + 1) % n;
-      out.push([rings[i][k], rings[i][m], rings[i + 1][m], rings[i + 1][k]]);
-    }
-    return out;
-  };
+  const times = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+  const polar = (r, a, y = 0) => [r * Math.cos(a), y, r * Math.sin(a)];
+  const join = (points, closed) => points.slice(closed ? 0 : 1).map((p, i) => closed ? [p, points[(i + 1) % points.length]] : [points[i], p]);
+  const circle = (r, y = 0, n = 96) => join(times(n, i => polar(r, i / n * TAU, y)), true);
+  const arc = (r, a, b, y = 0) => join(times(33, i => polar(r, a + (b - a) * i / 32, y)));
+  const ticks = (n, r0, r1, y = 0) => times(n, i => {
+    const reach = typeof r1 === 'function' ? r1(i) : r1;
+    return [polar(r0, i / n * TAU, y), polar(reach, i / n * TAU, y)];
+  });
+  const ngon = (n, r, turn = 0, y = 0) => join(times(n, i => polar(r, i / n * TAU + turn, y)), true);
+  const cross = (x, z, s, y = 0) => [[[x - s, y, z], [x + s, y, z]], [[x, y, z - s], [x, y, z + s]]];
+  const at = (y, lines) => lines.map(l => l.map(([a, b, c]) => [a, b + y, c]));
+  const random = seed => () => (seed = seed * 16807 % 2147483647) / 2147483647;
 
-  // ---- polygons to buffers ----
-  function bake(parts) {
-    const fill = [], edges = [];
-    const normal = p => {                       // Newell's method, safe for uneven polygons
-      const n = [0, 0, 0];
-      p.forEach((a, i) => {
-        const b = p[(i + 1) % p.length];
-        n[0] += (a[1] - b[1]) * (a[2] + b[2]);
-        n[1] += (a[2] - b[2]) * (a[0] + b[0]);
-        n[2] += (a[0] - b[0]) * (a[1] + b[1]);
-      });
-      return unit(n);
+  const bake = parts => new Float32Array(parts.flatMap(({ lines, off = 0, spin = 0, kind = LINE, weight = 1 }) =>
+    lines.flatMap(([a, b]) => [...a, ...b, off, spin, kind, weight])));
+
+  // AI: five layers. Everything that enters at the top leaves through one point.
+  function layers() {
+    const r = random(11), S = Math.SQRT1_2 * 2;
+    const square = ngon(4, S, TAU / 8);
+    const cells = (x, z, w, d) => {
+      if (d === 0 || (d < 3 && r() < .3)) return [];
+      const h = w / 2;
+      return [
+        [[x - h, 0, z], [x + h, 0, z]], [[x, 0, z - h], [x, 0, z + h]],
+        ...[[-1, -1], [1, -1], [1, 1], [-1, 1]].flatMap(([i, j]) => cells(x + i * h / 2, z + j * h / 2, h, d - 1)),
+      ];
     };
-    const key = v => v.map(c => Math.round(c * 2e4)).join();
-    for (const { polys = [], lines = [], off = [0, 0, 0], spin = 0, quiet = false } of parts) {
-      const seen = new Map();
-      for (const p of polys) {
-        const n = normal(p);
-        for (let i = 1; i < p.length - 1; i++) for (const v of [p[0], p[i], p[i + 1]]) fill.push(...v, ...off, spin);
-        p.forEach((a, i) => {
-          const b = p[(i + 1) % p.length], ka = key(a), kb = key(b);
-          if (ka === kb) return;
-          const k = ka < kb ? ka + '|' + kb : kb + '|' + ka, e = seen.get(k);
-          if (e) e.m = n; else seen.set(k, { a, b, n });
-        });
-      }
-      for (const { a, b, n, m } of seen.values()) {
-        const d = m ? n[0] * m[0] + n[1] * m[1] + n[2] * m[2] : -1;
-        if (d < .9999) edges.push(...a, ...b, ...n, ...(m || n), ...off, spin, d >= .8 ? SMOOTH : quiet ? QUIET : CREASE);
-      }
-      for (const { a, b, kind } of lines) edges.push(...a, ...b, 0, 1, 0, 0, 1, 0, ...off, spin, kind);
-    }
-    return { fill: new Float32Array(fill), edges: new Float32Array(edges) };
-  }
-  const axis = (y0, y1) => ({ lines: [{ a: [0, y0, 0], b: [0, y1, 0], kind: AXIS }] });
-
-  // ---- AI: a processor package ----
-  function processor() {
-    const grid = (nx, nz, f) => Array.from({ length: nx * nz }, (_, i) => f(i % nx - (nx - 1) / 2, Math.floor(i / nx) - (nz - 1) / 2)).flat();
-    const memory = [-1, 1].flatMap(s => [-1, 0, 1].flatMap(k => [0, 1, 2, 3].flatMap(l => box(s * .62, .14 + l * .045, k * .4, .3, .035, .34))));
-    const traces = [];
-    let seed = 7;
-    const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
-    for (let side = 0; side < 4; side++) for (let i = 0; i < 30; i++) {
-      const s = (i - 14.5) / 14.5, bend = 1.42 + (1 - Math.abs(s)) * .75, shift = s * 1.05;
-      const end = bend + Math.abs(shift) + .25 + Math.floor(random() * 5) * .24 + (i % 2) * .12;
-      const path = [[s * 1.12, 1.22], [s * 1.12, bend], [s * 1.12 + shift, bend + Math.abs(shift)], [s * 1.12 + shift, end]];
-      const turn = ([x, z]) => [[x, z], [-z, x], [-x, -z], [z, -x]][side];
-      const put = (p, q) => {
-        const [a, b] = [turn(p), turn(q)];
-        traces.push({ a: [a[0], -.12, a[1]], b: [b[0], -.12, b[1]], kind: TRACE });
-      };
-      path.slice(1).forEach((p, k) => put(path[k], p));
-      const via = k => [path[3][0] + .045 * Math.cos(k / 10 * TAU), end + .045 + .045 * Math.sin(k / 10 * TAU)];
-      for (let k = 0; k < 10; k++) put(via(k), via(k + 1));
-    }
+    const n = 96, step = TAU / 40, shrink = 1 / (Math.cos(step) + Math.sin(step));
+    const layer = (y, lines, rest) => ({ lines: at(y, lines), off: y * OPEN, ...rest });
+    const grid = times(121, i => [(i % 11 - 5) / 5.6, (Math.floor(i / 11) - 5) / 5.6]);
+    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
     return bake([
-      { lines: traces, off: [0, -1.05, 0] },
-      { polys: grid(13, 13, (x, z) => move(disc(.045, -.1, 0, 10), x * .17, 0, z * .17)), off: [0, -.75, 0] },
-      { polys: box(0, 0, 0, 2.4, .08, 2.4), off: [0, -.55, 0] },
-      { polys: box(0, .08, 0, 1.75, .05, 1.4), off: [0, -.2, 0] },
-      { quiet: true, polys: memory, off: [0, .15, 0] },
-      { quiet: true, polys: [...box(0, .13, 0, .8, .08, 1.14), ...grid(6, 8, (x, z) => box(x * .122, .21, z * .134, .094, .012, .104))], off: [0, .15, 0] },
-      { quiet: true, polys: [...box(0, .32, 0, 2.1, .07, 2.1), ...box(0, .39, 0, 1.6, .05, 1.6)], off: [0, .75, 0] },
-      { quiet: true, polys: [...box(0, .44, 0, 2.3, .1, 2.3), ...Array.from({ length: 17 }, (_, i) => box((i - 8) * .1375, .54, 0, .05, .62, 2.3)).flat()], off: [0, 1.35, 0] },
+      layer(.7, [...square, ...grid.flatMap(([x, z]) => cross(x, z, .03))]),
+      layer(.35, [...square, ...cells(0, 0, 2, 4)], {}),
+      layer(0, square, { weight: .6 }),
+      layer(0, [...circle(.97), ...circle(.92), ...ticks(n, .92, .97), ...times(n, i => [polar(.92, i / n * TAU), polar(.92, i * 5 / n * TAU)])], { spin: .5, weight: .8 }),
+      layer(-.35, times(15, k => ngon(4, S * shrink ** k, TAU / 8 + step * k)).flat(), { spin: -.35 }),
+      layer(-.7, [...square, ...cross(0, 0, 1)], { weight: .6 }),
+      layer(-.7, [...circle(.1, 0, 32), ...circle(.18, 0, 48), ...circle(.62), ...ticks(72, .62, i => i % 6 ? .66 : .74)], { spin: 1 }),
+      { kind: STRETCH, weight: .4, lines: grid.filter((_, i) => i % 2 === 0).map(([x, z]) => [[x, .7, z], [x * .1, -.7, z * .1]]) },
+      { kind: STRETCH, weight: .9, lines: corners.map(([x, z]) => [[x, -.7, z], [x, .7, z]]) },
+      // The measured field around the plan
+      { kind: FIELD, weight: 1, lines: [...circle(1.7, 0, 160), ...ticks(180, 1.7, i => i % 15 ? i % 5 ? 1.74 : 1.79 : 1.88), ...ticks(24, 1.98, 2.9)] },
+      { kind: FIELD, weight: .85, spin: .12, lines: [...circle(2.9, 0, 200), ...ticks(24, 2.9, 3), ...times(12, i => circle(.05, 0, 20).map(l => l.map(([x, , z]) => { const c = polar(2.9, i / 12 * TAU); return [x + c[0], 0, z + c[2]]; }))).flat()] },
+      { kind: FIELD, weight: .85, spin: -.2, lines: [arc(2.3, .2, 1.5), arc(2.3, 2.6, 3.4), arc(2.3, 4.1, 5.8), arc(2.45, .9, 2.3), arc(2.45, 3.6, 5.1)].flat() },
+      { kind: FIELD, weight: .85, lines: [...cross(0, 0, 3.5), ...corners.map(([x, z]) => [[x, 0, z], [x * 2.05, 0, z * 2.05]])] },
     ]);
   }
 
-  // ---- Biotech: a DNA strand held in an instrument ----
-  function helix() {
-    const R = .56, turns = 2.1, half = 1.5;
-    const point = (t, phase, r = R) => {
-      const a = t * turns * TAU + phase;
-      return [Math.cos(a) * r, (t * 2 - 1) * half, Math.sin(a) * r];
-    };
-    const strand = phase => [
-      ...tube(Array.from({ length: 121 }, (_, i) => point(i / 120, phase)), .075, 12),
-      ...Array.from({ length: 23 }, (_, i) => {
-        const t = (i + .5) / 23;
-        return tube([point(t, phase, R - .05), point(t, phase, .035)], .034, 8);
-      }).flat(),
-    ];
-    const flange = (y, s) => [
-      ...ring(.3, 1.02, y, y + .1 * s, 72),
-      ...ring(.3, .46, y + .1 * s, y + .26 * s, 48),
-      ...around(8, () => move(disc(.05, 0, .06, 6), .9, s > 0 ? y + .1 : y - .16, 0)),
-    ];
+  // Biotech: a sleeve of straight lines around a living profile
+  function sleeve() {
+    const r = random(5), n = 60, H = 1;
+    const ruled = s => times(n, i => [polar(.95, i / n * TAU, -H), polar(.95, i / n * TAU + s * 2.25, H)]);
+    const profile = t => .36 + .2 * Math.sin(t * 7.2 + .6) + .06 * Math.sin(t * 17);
+    // Hexagons that fit inside the disc
+    const hexes = times(121, i => {
+      const q = i % 11 - 5, k = Math.floor(i / 11) - 5, x = (q + k / 2) * .19, z = k * .1645;
+      return Math.hypot(x, z) < .78 ? ngon(6, .0935, TAU / 12).map(l => l.map(([a, , c]) => [a + x, 0, c + z])) : [];
+    }).flat();
     return bake([
-      { polys: strand(0), off: [-.62, 0, 0], spin: 1 },
-      { polys: strand(Math.PI * .86), off: [.62, 0, 0], spin: 1 },
-      { polys: flange(1.68, 1), off: [0, .5, 0] },
-      { polys: flange(-1.68, -1), off: [0, -.5, 0] },
-      { polys: around(4, () => move(disc(.03, -1.68, 1.68, 10), .9, 0, 0)) },
-      axis(-2.7, 2.7),
+      { off: 1.3, spin: .5, lines: at(1.12, [...circle(.95), ...circle(.9), ...hexes]) },
+      { off: .95, spin: .3, weight: .6, lines: [...ruled(1), ...ruled(-1)] },
+      { off: .95, spin: .3, lines: [...circle(.95, H), ...circle(.95, -H)] },
+      { off: -.95, spin: -.4, weight: .75, lines: times(41, i => circle(profile(i / 40), (i / 20 - 1) * H, 72)).flat() },
+      { off: -.95, spin: -.4, weight: .55, lines: times(12, k => join(times(41, i => polar(profile(i / 40), k / 12 * TAU + i * .05, (i / 20 - 1) * H)))).flat() },
+      { off: -1.3, spin: .8, lines: at(-1.12, [...circle(.98), ...circle(.5), ...ticks(180, .54, () => .56 + r() * .36), ...ticks(36, .98, 1.04)]) },
+      { kind: AXIS, weight: .8, lines: [[[0, -3, 0], [0, 3, 0]]] },
     ]);
   }
 
-  // ---- Technology: a turbine ----
-  function turbine() {
-    const stage = (y, hub, tip, n, chord, lean) => [
-      ...ring(hub * .55, hub, y - chord * .4, y + chord * .4, 56),
-      ...around(n, () => blade(hub, tip, y, chord * .8, chord, lean * .6, lean)),
-    ];
-    const parts = [
-      { polys: lathe([[0, 2.02], [.1, 1.98], [.2, 1.87], [.28, 1.72], [.32, 1.55], [0, 1.55]], 48), off: [0, 1.75, 0], spin: 1 },
-      { polys: stage(1.38, .33, 1.16, 22, .3, .95), off: [0, 1.35, 0], spin: 1 },
-      { polys: ring(1.2, 1.27, 1.12, 1.66, 96), off: [0, .85, 0] },
-      { polys: around(10, () => box(.86, 1.02, 0, .68, .2, .025)), off: [0, .85, 0] },
-    ];
-    [0, 1, 2, 3, 4].forEach(i => parts.push({
-      polys: stage(.84 - i * .2, .36 + i * .025, .78 - i * .05, 30, .13, -.7), off: [0, .55 - i * .13, 0], spin: -1.6,
-    }));
-    parts.push(
-      { polys: [...lathe([[.3, -.18], [.5, -.18], [.66, -.32], [.66, -.62], [.52, -.78], [.3, -.78], [.3, -.18]], 72),
-        ...around(12, () => [...tube([[.6, -.47, 0], [.8, -.47, 0]], .035, 10), ...tube([[.8, -.47, 0], [.84, -.47, 0]], .06, 10)])], off: [0, -.3, 0] },
-      { polys: stage(-.92, .38, .68, 34, .14, .8), off: [0, -.6, 0], spin: -1.6 },
-      { polys: stage(-1.12, .36, .74, 30, .15, .8), off: [0, -.8, 0], spin: 1 },
-      { polys: ring(.74, .79, -1.75, -1.28, 72), off: [0, -1.15, 0] },
-      { polys: lathe([[0, -1.28], [.34, -1.28], [.3, -1.55], [.18, -1.85], [0, -2.1]], 48), off: [0, -1.45, 0] },
-      { polys: disc(.09, -1.2, 1.5, 20) },
-      axis(-4.1, 4.3),
-    );
-    return bake(parts.map(p => ({ quiet: true, ...p })));
+  // Technology: five instruments on one axis
+  function instruments() {
+    const n = 36, ring = (r, y) => circle(r, y, 120);
+    const truss = times(n, i => {
+      const a = i / n * TAU, b = (i + .5) / n * TAU, c = (i + 1) / n * TAU;
+      return [[polar(1.15, a, .14), polar(1.15, b, -.14)], [polar(1.15, b, -.14), polar(1.15, c, .14)], [polar(1.15, a, .14), polar(1.02, a, .14)]];
+    }).flat();
+    // Straight blades, each touching the same inner circle
+    const iris = times(48, i => {
+      const a = i / 48 * TAU, reach = Math.acos(.3 / .92);
+      return [polar(.92, a - reach), polar(.92, a + reach * .15)];
+    });
+    const r = random(23);
+    const drum = times(64, i => {
+      const a = i / 64 * TAU, out = [];
+      for (let y = -.42; y < .4;) {
+        const l = .03 + r() * .2, e = Math.min(.42, y + l);
+        if (r() < .62) out.push([polar(.62, a, y), polar(.62, a, e)]);
+        y = e + .03;
+      }
+      return out;
+    }).flat();
+    const f = (1 + Math.sqrt(5)) / 2, k = .62 / Math.hypot(1, f);
+    const ico = [[0, 1, f], [0, 1, -f], [0, -1, f], [0, -1, -f]].flatMap(([a, b, c]) => [[a, b, c], [b, c, a], [c, a, b]]).map(v => v.map(x => x * k));
+    const near = (list, d) => list.flatMap((p, i) => list.slice(i + 1).filter(q => Math.abs(Math.hypot(...p.map((x, j) => x - q[j])) - d) < 1e-3).map(q => [p, q]));
+    const shell = near(ico, 2 * k);
+    const gear = join(times(30, i => {
+      const a = i / 30 * TAU, w = TAU / 30;
+      return [polar(.78, a), polar(.78, a + w * .4), polar(.9, a + w * .52), polar(.9, a + w * .88)];
+    }).flat(), true);
+    const spiral = turn => join(times(60, i => polar(.16 + i / 59 * .54, i / 59 * 2.4 + turn)));
+    return bake([
+      { off: 1.7, spin: .25, lines: at(1.2, [...ring(1.15, .14), ...ring(1.15, -.14), ...ring(1.02, .14), ...truss]) },
+      { off: 1.7, lines: at(1.2, ticks(120, 1.2, i => i % 10 ? 1.24 : 1.32, .14)), weight: .8 },
+      { off: 1.0, spin: -.5, weight: .8, lines: at(.72, [...ring(.92, 0), ...ring(.96, 0), ...iris]) },
+      { off: .15, spin: .9, lines: at(.15, [...ring(.62, .46), ...ring(.62, -.46), ...ring(.56, .46), ...drum]) },
+      { off: -.75, spin: -.7, lines: at(-.62, [...shell, ...shell.map(l => l.map(v => v.map(x => x * .5)))]) },
+      { off: -.75, spin: -.7, weight: .5, lines: at(-.62, ico.map(v => [v, v.map(x => x * .5)])) },
+      { off: -1.7, spin: .6, lines: at(-1.25, [...gear, ...gear.map(l => l.map(([x, , z]) => [x, -.12, z])), ...ring(.16, 0), ...ring(.7, 0)]) },
+      { off: -1.7, spin: .6, weight: .7, lines: at(-1.25, times(18, i => spiral(i / 18 * TAU)).flat()) },
+      { kind: AXIS, weight: .8, lines: [[[0, -3.6, 0], [0, 3.6, 0]]] },
+    ]);
   }
 
-  return [processor, helix, turbine];
+  return [layers, sleeve, instruments].map(f => f());
 })();
