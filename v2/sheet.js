@@ -1,13 +1,15 @@
 /* Kundi Fund sheet.
  *
- * Draws the shapes from shapes.js as fine lines between drifting points, with
- * a few faint planes that light up and fade as if clouds passed over them. The
- * page is a fixed grid: text and parts list in one field, one object in the
- * other. Scrolling turns the object, then a straight edge crosses the page and
- * swaps text, ground and object at once.
+ * Draws the objects from shapes.js as hairlines on a clear film. The page is a
+ * fixed grid: text and parts list in one field, one object in the other.
+ * Scrolling turns the object, then a straight edge crosses the page and swaps
+ * text, ground and object at once.
  *
- * There are few points, so they are moved, sorted and projected here; WebGL2
- * only fills the result. No dependencies. */
+ * Colour comes only from the film, the way it does on a soap bubble: it depends
+ * on the thickness of the film and the angle it is seen at, so it gathers where
+ * the surface turns away and moves as the object turns. On black the film adds
+ * light, on white it takes light away; neither depends on the order of drawing,
+ * so nothing needs sorting. WebGL2, no dependencies. */
 {
 const canvas = document.getElementById('drawing');
 const callouts = document.getElementById('callouts');
@@ -17,22 +19,92 @@ const sections = [...document.querySelectorAll('main section')];
 const sheets = sections.map(s => s.firstElementChild);
 const area = document.getElementById('frame');
 const cells = [...document.querySelectorAll('.cells a')];
+const PARTS = sections.map(s => s.querySelectorAll('ol li').length);
 const links = [...document.querySelectorAll('nav a')];
 
-const VERT = `#version 300 es
-layout(location = 0) in vec2 aPos;       // pixels
-layout(location = 1) in vec4 aColour;
-uniform vec2 uSize;
-out vec4 vColour;
+// Every shader places points the same way: a slow swell, the pose, a little perspective
+const PLACE = `#version 300 es
+precision highp float;
+uniform mat3 uTurn;
+uniform vec2 uSize, uCentre;             // pixels
+uniform float uScale, uTime, uRise;
+vec3 place(vec3 p) {
+  p += .014 * sin(p.yzx * 3.1 + uTime * vec3(.31, .23, .27));
+  vec3 q = uTurn * p;
+  return vec3(uCentre + vec2(q.x, -q.y) * uScale / (1. - q.z * .13), q.z);
+}
+vec4 page(vec2 p) { return vec4(p.x / uSize.x * 2. - 1., 1. - p.y / uSize.y * 2., 0, 1); }
+float near(float z) { return clamp(z * .5 + .5, 0., 1.); }
+`;
+const FILM = [PLACE + `
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+out vec3 vNormal, vPos;
+out float vNear;
 void main() {
-  gl_Position = vec4(aPos.x / uSize.x * 2. - 1., 1. - aPos.y / uSize.y * 2., 0, 1);
-  vColour = aColour;
-}`;
-const FRAG = `#version 300 es
-precision mediump float;
-in vec4 vColour;
+  vec3 p = place(aPos);
+  gl_Position = page(p.xy);
+  vNormal = uTurn * aNormal;
+  vPos = aPos;
+  vNear = near(p.z);
+}`, `#version 300 es
+precision highp float;
+uniform float uGround, uTime, uRise, uFilm;
+in vec3 vNormal, vPos;
+in float vNear;
 out vec4 colour;
-void main() { colour = vColour; }`;
+void main() {
+  float facing = abs(normalize(vNormal).z);
+  // Light that crosses the film and comes back is out of step by twice its thickness
+  float thick = uFilm + .05 * sin(vPos.y * 2.1 + uTime * .11) + .05 * sin(vPos.x * 1.7 - vPos.z * 1.3 - uTime * .08);
+  float path = thick * sqrt(1. - (1. - facing * facing) / 1.77);
+  vec3 film = .5 - .5 * cos(6.2832 * path * vec3(1., 1.2, 1.46));
+  film = mix(vec3(dot(film, vec3(.3, .5, .2))), film, .7);
+  float amount = (.035 + .5 * pow(1. - facing, 2.2)) * mix(.45, 1., vNear) * smoothstep(.5, 1., uRise);
+  colour = vec4(uGround > .5 ? 1. - (1. - film) * amount * .8 : film * amount, 1);
+}`];
+// A segment is a thin quad; corner.x runs along it, corner.y across
+const LINE = [PLACE + `
+layout(location = 0) in vec3 aFrom;
+layout(location = 1) in vec3 aTo;
+layout(location = 2) in float aStart;
+uniform float uWidth, uPixel;            // half the width of the line, one device pixel
+out float vInk, vSide;
+void main() {
+  vec2 corner = vec2(gl_VertexID & 1, (gl_VertexID >> 1) * 2 - 1);
+  vec3 a = place(aFrom), b = place(aTo), p = mix(a, b, corner.x);
+  vec2 d = b.xy - a.xy;
+  d /= max(length(d), 1e-4);
+  vSide = corner.y * (uWidth + uPixel);
+  gl_Position = page(p.xy + vec2(-d.y, d.x) * vSide);
+  vInk = mix(.1, .72, near(p.z) * near(p.z)) * smoothstep(aStart, aStart + .12, uRise * 1.15);
+}`, `#version 300 es
+precision highp float;
+uniform float uGround, uWidth, uPixel, uInk;
+in float vInk, vSide;
+out vec4 colour;
+void main() {
+  float ink = uInk * vInk * clamp((uWidth - abs(vSide)) / uPixel + .5, 0., 1.);
+  colour = vec4(vec3(uGround > .5 ? 1. - ink : ink), 1);
+}`];
+const DOT = [PLACE + `
+layout(location = 0) in vec3 aPos;
+uniform float uDot;                      // diameter in device pixels
+out float vInk;
+void main() {
+  vec3 p = place(aPos);
+  gl_Position = page(p.xy);
+  gl_PointSize = uDot * mix(.6, 1., near(p.z));
+  vInk = mix(.2, 1., near(p.z)) * smoothstep(.3, .8, uRise);
+}`, `#version 300 es
+precision mediump float;
+uniform float uGround;
+in float vInk;
+out vec4 colour;
+void main() {
+  float ink = vInk * smoothstep(.5, .3, length(gl_PointCoord - .5));
+  colour = vec4(vec3(uGround > .5 ? 1. - ink : ink), 1);
+}`];
 
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const mix = (a, b, t) => a + (b - a) * t;
@@ -48,22 +120,16 @@ function rotation({ pitch, turn, roll, yaw }) {
   return mul(mul(rx(pitch), ry(turn)), mul(rz(roll), ry(yaw)));
 }
 
-/* Poses, one for each shape. x, y: centre, as a share of the field; size: units
- * that must fit the field; scale (added by fit): pixels per unit */
+/* Poses, one for each object. x, y: centre, as a share of the field; size: units
+ * that must fit the field; film: thickness, which sets the range of colours;
+ * scale (added by fit): pixels per unit */
 const whole = { x: .5, y: .5, turn: 0, roll: 0, yaw: 0, pitch: 0, size: 3 };
 const POSES = [
-  e => ({ ...whole, form: 0, pitch: 16 }),
-  e => ({ ...whole, form: 1, pitch: mix(24, 14, e), yaw: e * 50 }),
-  e => ({ ...whole, form: 2, pitch: mix(16, 6, e), yaw: e * 50 }),
-  e => ({ ...whole, form: 3, pitch: mix(16, 26, e), yaw: e * 50 }),
+  e => ({ ...whole, form: 0, film: 1.3, pitch: 16 }),
+  e => ({ ...whole, form: 1, film: 1.5, size: 3.3, pitch: mix(62, 38, e), yaw: e * 50 }),
+  e => ({ ...whole, form: 2, film: 1.75, size: 3.2, pitch: mix(16, 6, e), roll: mix(16, 10, e), yaw: e * 60 }),
+  e => ({ ...whole, form: 3, film: 1, pitch: mix(16, 26, e), yaw: e * 50 }),
 ];
-
-// Quiet tints for the planes. The opening sheet holds all three; each field keeps to its own.
-const hex = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16) / 255);
-const AI = ['#6f9fd0', '#8fc3dc', '#7f8fd0'].map(hex);
-const BIOTECH = ['#9fbf6a', '#7fb89a', '#c3c878'].map(hex);
-const TECHNOLOGY = ['#e08a78', '#d9a773', '#cf7488'].map(hex);
-const PALETTES = [[AI[0], BIOTECH[0], TECHNOLOGY[0]], AI, BIOTECH, TECHNOLOGY];
 
 function program(vs, fs) {
   const p = gl.createProgram();
@@ -86,16 +152,26 @@ function program(vs, fs) {
 }
 
 function start() {
-  const { p: prog, u } = program(VERT, FRAG);
-  gl.useProgram(prog);
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-  gl.enableVertexAttribArray(0);
-  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 24, 0);
-  gl.enableVertexAttribArray(1);
-  gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 24, 8);
+  const film = program(...FILM), line = program(...LINE), point = program(...DOT);
+  const objects = Shapes.map(({ film: f, lines, dots }) => {
+    // A vertex array for data with the given attribute sizes
+    const array = (data, sizes, each) => {
+      const vao = gl.createVertexArray(), buffer = gl.createBuffer(), stride = sizes.reduce((a, b) => a + b) * 4;
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      if (data) gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+      sizes.reduce((offset, size, i) => {
+        gl.enableVertexAttribArray(i);
+        gl.vertexAttribPointer(i, size, gl.FLOAT, false, stride, offset);
+        gl.vertexAttribDivisor(i, each);
+        return offset + size * 4;
+      }, 0);
+      return { vao, buffer, count: data ? data.length * 4 / stride : 0 };
+    };
+    return { film: array(f, [3, 3], 0), lines: array(lines, [3, 3, 1], 1), points: array(null, [3], 0), dots };
+  });
   gl.enable(gl.SCISSOR_TEST);
   gl.enable(gl.BLEND);
-  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
   let w, h, dpr, field, quality = 1;
   function resize() {
@@ -134,52 +210,35 @@ function start() {
 
   let clock = 0, rise = 0;
 
-  // A function from the space of a shape to the page: [x, y, depth]
-  function eye(p) {
-    const r = rotation(p), spin = clock * .05, cs = Math.cos(spin), sn = Math.sin(spin);
-    return ([a, y, b]) => {
-      const x = a * cs - b * sn, z = a * sn + b * cs;
-      return [p.x + (r[0][0] * x + r[0][1] * y + r[0][2] * z) * p.scale, p.y - (r[1][0] * x + r[1][1] * y + r[1][2] * z) * p.scale, r[2][0] * x + r[2][1] * y + r[2][2] * z];
+  // Draws one object: its film, then its lines, then the points on it
+  function draw(p, ground) {
+    const { film: skin, lines, points, dots } = objects[p.form];
+    const turn = rotation({ ...p, yaw: p.yaw + clock * 3 }), small = p.small;
+    const use = ({ p: prog, u }, { vao }) => {
+      gl.useProgram(prog);
+      gl.bindVertexArray(vao);
+      gl.uniformMatrix3fv(u.uTurn, true, turn.flat());
+      gl.uniform2f(u.uSize, w, h);
+      gl.uniform2f(u.uCentre, p.x, p.y);
+      gl.uniform1f(u.uScale, p.scale);
+      gl.uniform1f(u.uTime, clock);
+      gl.uniform1f(u.uRise, rise);
+      gl.uniform1f(u.uGround, ground);
+      return u;
     };
-  }
-
-  // Turns a pose into coloured triangles: planes, then lines, then points
-  function build(p, palette, ground, out) {
-    const see = eye(p), ink = ground ? .08 : 1, c = [ink, ink, ink], small = p.small, half = small ? .28 : .35;
-    const vertex = (x, y, c, a) => out.push(x, y, c[0], c[1], c[2], a);
-    const near = z => clamp((z + 1.05) / 2.1);
-
-    const { points, faces, lines, wander } = Shapes[p.form];
-    const at = points.map((q, i) => {
-      const { way, far, pace, phase } = wander[i], drift = far * Math.sin(clock * pace + phase);
-      return see(q.map((v, k) => v + way[k] * drift));
-    });
-    const planes = faces.map(f => {
-      const [x, y, z] = [0, 1, 2].map(k => f.reduce((s, i) => s + points[i][k], 0));
-      const cloud = Math.sin(x * 1.1 + clock * .13) + Math.sin(y * 1.3 - clock * .1 + 1) + Math.sin(z * 1.2 + clock * .08 + 2);
-      const hue = Math.sin(x * .8 - z * .7 + clock * .05);
-      return [f.map(i => at[i]), palette[hue > .35 ? 1 : hue < -.35 ? 2 : 0], clamp((cloud - .1) / 2) * .36 * clamp(rise * 2 - 1)];
-    });
-    // On loading, each line grows from one point to the other
-    const strokes = lines.map(([i, j], n) => {
-      const g = ease(clamp(rise * 2.2 - (n * .618 % 1) * 1.2));
-      return [at[i], at[j].map((v, k) => mix(at[i][k], v, g)), .8];
-    });
-
-    planes.map(q => [q, q[0][0][2] + q[0][1][2] + q[0][2][2]]).sort((a, b) => a[1] - b[1]).forEach(([[corners, tint, a], z]) => {
-      if (a > .004) for (const v of corners) vertex(v[0], v[1], tint, a * mix(.6, 1.2, near(z / 3)));
-    });
-    for (const [a, b, k] of strokes) {
-      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      if (len < .01) continue;
-      const nx = (a[1] - b[1]) / len * half, ny = (b[0] - a[0]) / len * half, A = k * mix(.2, 1, near(a[2])), B = k * mix(.2, 1, near(b[2]));
-      vertex(a[0] + nx, a[1] + ny, c, A); vertex(a[0] - nx, a[1] - ny, c, A); vertex(b[0] + nx, b[1] + ny, c, B);
-      vertex(b[0] + nx, b[1] + ny, c, B); vertex(a[0] - nx, a[1] - ny, c, A); vertex(b[0] - nx, b[1] - ny, c, B);
-    }
-    for (const [x, y, z] of at) {
-      const size = (small ? .8 : 1.5) * clamp(rise * 3) * mix(.55, 1, near(z)), a = mix(.3, 1, near(z));
-      for (let q = 0; q < 6; q++) for (const [d, e] of [[0, 0], [q, 1], [q + 1, 1]]) vertex(x + Math.cos(d * Math.PI / 3) * size * e, y + Math.sin(d * Math.PI / 3) * size * e, c, a);
-    }
+    if (ground) gl.blendFunc(gl.ZERO, gl.SRC_COLOR); else gl.blendFunc(gl.ONE, gl.ONE);
+    gl.uniform1f(use(film, skin).uFilm, p.film);
+    gl.drawArrays(gl.TRIANGLES, 0, skin.count);
+    const u = use(line, lines);
+    gl.uniform1f(u.uWidth, small ? .25 : .36);
+    gl.uniform1f(u.uPixel, 1 / dpr);
+    gl.uniform1f(u.uInk, clamp(p.scale / 180, .6)); // lighter where the lines crowd together
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, lines.count);
+    gl.uniform1f(use(point, points).uDot, (small ? 2 : 3.6) * dpr);
+    const at = new Float32Array(dots(clock).flat());
+    gl.bindBuffer(gl.ARRAY_BUFFER, points.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, at, gl.STREAM_DRAW);
+    gl.drawArrays(gl.POINTS, 0, at.length / 3);
   }
 
   // The sheet between x0 and x1 (pixels), then any number of drawings in the drawing field
@@ -192,26 +251,21 @@ function start() {
     const l = Math.max(a, Math.round(field.left * dpr)), r = Math.min(b, Math.round(field.right * dpr));
     if (r <= l) return;
     gl.scissor(l, Math.round((h - field.bottom) * dpr), r - l, Math.round(field.height * dpr));
-    const out = [];
-    for (const p of poses) build(p, p.palette || PALETTES[index], ground, out);
-    gl.uniform2f(u.uSize, w, h);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(out), gl.STREAM_DRAW);
-    gl.drawArrays(gl.TRIANGLES, 0, out.length / 6);
+    for (const p of poses) draw(p, ground);
   }
 
-  // Numbers that match the parts list, evenly spaced from the top of the object to the bottom
+  // Numbers that match the parts list, evenly spaced beside the object
   function annotate(p, show) {
     if (show <= 0) { callouts.replaceChildren(); return; }
-    const { points, parts } = Shapes[p.form], see = eye(p), top = Math.max(...points.map(q => q[1]));
-    const on = ease(clamp(show)), x = p.x + p.scale * 1.28;
+    const parts = PARTS[p.form], on = ease(clamp(show)), x = p.x + p.scale * p.size * .455;
     callouts.innerHTML = Array.from({ length: parts }, (_, i) => {
-      const [, y] = see([0, top * (1 - (2 * i + 1) / parts), 0]);
-      return `<path d="M${x - p.scale * .24 * on} ${y}H${x}"/><text x="${x + 12}" y="${y + 4.5}" opacity="${clamp(show * 3 - 2)}">${i + 1}</text>`;
+      const y = p.y + p.scale * p.size * .27 * (2 * i / (parts - 1) - 1);
+      return `<path d="M${x - p.scale * p.size * .06 * on} ${y}H${x}"/><text x="${x + 12}" y="${y + 4.5}" opacity="${clamp(show * 3 - 2)}">${i + 1}</text>`;
     }).join('');
   }
 
   let y = null, current = -1;
-  function draw(dt) {
+  function update(dt) {
     const still = calm.matches;
     y = still || y === null ? scrollY : mix(y, scrollY, 1 - Math.exp(-dt * 6));
     if (Math.abs(y - scrollY) < .3) y = scrollY;
@@ -229,7 +283,7 @@ function start() {
       sheet(edge, w, k + 1, [lean(fit(POSES[k + 1](0), field))]);
     } else {
       const boxes = cells.map(c => c.getBoundingClientRect());
-      sheet(edge, w, 4, boxes.map((box, i) => lean(fit({ ...POSES[i + 1](1), y: .46, size: 2.7, small: true, palette: PALETTES[i + 1] }, box))));
+      sheet(edge, w, 4, boxes.map((box, i) => lean(fit({ ...POSES[i + 1](1), y: .46, size: 2.9, small: true }, box))));
     }
     annotate(now, k > 0 && t < .02 ? e * 2.2 - .8 : 0);
 
@@ -256,15 +310,15 @@ function start() {
       slow = 0;
       resize();
     }
-    draw(Math.min(ms / 1000, .05));
+    update(Math.min(ms / 1000, .05));
     if (!calm.matches) requestAnimationFrame(frame);
   }
   document.body.classList.add('drawn');
   // A link reached with the keyboard brings its sheet with it
   sections.forEach((s, i) => s.addEventListener('focusin', () => { if (i !== current) s.scrollIntoView(); }));
   resize();
-  new ResizeObserver(() => { resize(); draw(0); }).observe(canvas);
-  addEventListener('scroll', () => { if (calm.matches) draw(0); }, { passive: true });
+  new ResizeObserver(() => { resize(); update(0); }).observe(canvas);
+  addEventListener('scroll', () => { if (calm.matches) update(0); }, { passive: true });
   calm.addEventListener('change', () => requestAnimationFrame(frame));
   requestAnimationFrame(frame);
 }
