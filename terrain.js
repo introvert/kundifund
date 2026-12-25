@@ -13,7 +13,7 @@ const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPre
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const sections = [...document.querySelectorAll('main section')];
 const links = [...document.querySelectorAll('nav a')];
-const titles = [...document.querySelectorAll('h1, h1 + p, h2')];
+const titles = [...document.querySelectorAll('main h1, main h2, main p')];
 const labels = [...document.querySelectorAll('.peak')];
 
 const FIELD = `#version 300 es
@@ -69,7 +69,7 @@ float summit(int i, vec2 p) {
 float height(vec2 p) {
   float t = uTime * .035;
   vec2 warp = vec2(noise(p * .8 + t) + .28 * noise(p * 2.1 - t), noise(p * .8 + 40. - t) + .28 * noise(p * 2.1 + 70.));
-  float ground = dot(p, uRamp) + .95 * noise(p * .42 + 3.7 + t) + .3 * noise(p * 1.15 - t) - .12;
+  float ground = dot(p, uRamp) + .95 * noise(p * .42 + 3.7 + t) + .12 * noise(p * 1.15 - t) - .12;
   float h = min(ground, .5 + .25 * ground) - (1. - uBase) * 3.;
   for (int i = 0; i < 3; i++)
     h = smax(h, summit(i, p + warp * .85 * uRough[i]) - (1. - uAmp[i]) * 1.15, .06 + .3 * uRough[i]);
@@ -97,12 +97,12 @@ uniform int uSource;
 uniform vec4 uPlate[3];     // text boxes kept clear of lines: left, bottom, right, top
 out vec4 colour;
 void main() {
-  float h = height(vP), steps = h * 17. - uTime * .12, w = max(fwidth(steps), 1e-5);
+  float h = height(vP), steps = h * 9. - uTime * .07, w = max(fwidth(steps), 1e-5);
   float line = abs(fract(steps - .5) - .5) / w;          // distance to line, in pixels
   float ink = 1. - smoothstep(-.5, .5, line - .58 * uDpr);
   ink *= 1. - smoothstep(.36, .7, w);                    // lines too dense to resolve
   float sea = h / max(fwidth(h), 1e-5);
-  ink *= clamp(sea, 0., 1.);
+  ink *= clamp(sea, 0., 1.) * smoothstep(0., .03, h);
   for (int i = 0; i < 3; i++) {
     vec4 b = uPlate[i];
     if (all(greaterThan(gl_FragCoord.xy, b.xy)) && all(lessThan(gl_FragCoord.xy, b.zw))) ink = 0.;
@@ -145,13 +145,13 @@ function stops(aspect) {
   const map = tall ? [[-.75, -2.5], [1.15, -1.45], [-.55, -.3]] : [[.5, -1.75], [3, -.85], [1.9, 1.55]];
   const row = tall ? [[0, -4], [0, 0], [0, 3.7]] : [[-3.7, 0], [0, 0], [3.7, 0]];
   const near = tall ? clamp(5 / aspect, 7, 11.5) : clamp(11.5 / aspect, 6.2, 9);
-  const shift = tall ? [0, .2] : [.34, .02];
+  const shift = tall ? [0, .3] : [.36, .04];
   const visit = (i, yaw, pitch) => ({
     pos: map, amp: [0, 1, 2].map(k => +(k === i)), rough: [0, 0, 0], base: 0,
     at: map[i], dist: near, pitch, yaw, shift, lift: 1,
   });
   return [
-    { pos: map, amp: [1, 1, 1], rough: [1, 1, 1], base: 1, at: [0, 0], dist: tall ? 11.5 : 9.4, pitch: 90, yaw: 0, shift: [0, 0], lift: .12 },
+    { pos: map, amp: [1, 1, 1], rough: [1, 1, 1], base: 1, at: [0, 0], dist: tall ? 11.5 : 9.4, pitch: 90, yaw: 0, shift: [0, tall ? .16 : 0], lift: .12 },
     visit(0, 14, 44), visit(1, -24, 44), visit(2, 32, 53),
     { pos: row, amp: [1, 1, 1], rough: [0, 0, 0], base: 0, at: [0, 0], dist: tall ? Math.max(24.5, 8.4 / aspect) : Math.max(12.5, 21 / aspect), pitch: 90, yaw: 0, shift: [0, .05], lift: .12 },
   ];
