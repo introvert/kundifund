@@ -1,0 +1,16 @@
+/* Loaded after ../style.css, which holds the shared layout and type. */
+#blueprint { position: fixed; inset: 0; width: 100%; height: 100%; }
+
+#callouts {
+  position: fixed; z-index: 1; inset: 0; width: 100%; height: 100%;
+  pointer-events: none; mix-blend-mode: difference;
+  fill: none; stroke: #fff; stroke-width: 1;
+}
+#callouts text { fill: #fff; stroke: none; font: 400 15px Archivo, "Helvetica Neue", Arial, sans-serif; font-stretch: 112%; }
+#callouts circle { fill: #fff; stroke: none; }
+
+/* Longer than one screen while pinned: that scroll takes the machine apart */
+section { height: 250vh; height: 250svh; }
+#top { height: 125vh; height: 125svh; }
+
+@media (max-width: 700px) { #callouts { display: none; } }

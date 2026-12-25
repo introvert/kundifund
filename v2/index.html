@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kundi Fund</title>
+<meta name="claude:search" content="Landing page for Kundi Fund, an investor in AI, biotech and technology. A strictly black and white page where 3D technical blueprints, a processor, a DNA instrument and a turbine, are drawn in WebGL and come apart into labelled exploded views as you scroll.">
+<meta name="description" content="Kundi Fund invests in AI, biotech and technology.">
+<link rel="canonical" href="https://kundi.com/v2/">
+<meta property="og:url" content="https://kundi.com/v2/">
+<meta property="og:title" content="Kundi Fund">
+<meta property="og:description" content="Kundi Fund invests in AI, biotech and technology.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="preload" href="../fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="blueprint.css">
+</head>
+<body>
+
+<canvas id="blueprint" aria-hidden="true"></canvas>
+<svg id="callouts" aria-hidden="true"></svg>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <!-- One node and its connections -->
+  <symbol id="i-ai" viewBox="0 0 48 48">
+    <circle class="core" cx="24" cy="24" r="7"/>
+    <circle cx="42" cy="24" r="4"/><circle cx="33" cy="39.6" r="4"/><circle cx="15" cy="39.6" r="4"/>
+    <circle cx="6" cy="24" r="4"/><circle cx="15" cy="8.4" r="4"/><circle cx="33" cy="8.4" r="4"/>
+  </symbol>
+  <!-- A cell dividing -->
+  <symbol id="i-biotech" viewBox="0 0 48 48">
+    <path d="M14 11C20 11 20.500 14.500 24 14.500S28 11 34 11A13 13 0 0 1 34 37C28 37 27.500 33.500 24 33.500S20 37 14 37A13 13 0 0 1 14 11Z"/>
+    <circle class="core" cx="14" cy="24" r="6"/><circle class="core" cx="34" cy="24" r="6"/>
+  </symbol>
+  <!-- A chip -->
+  <symbol id="i-technology" viewBox="0 0 48 48">
+    <path d="M3 3H45V45H3ZM10 10H38V38H10Z"/>
+    <path class="core" d="M17 17H31V31H17Z"/>
+  </symbol>
+</svg>
+
+<header>
+  <a class="mark" href="#top">Kundi Fund</a>
+  <nav aria-label="Fields">
+    <a href="#ai" aria-label="AI" title="AI"><svg aria-hidden="true"><use href="#i-ai"/></svg></a>
+    <a href="#biotech" aria-label="Biotech" title="Biotech"><svg aria-hidden="true"><use href="#i-biotech"/></svg></a>
+    <a href="#technology" aria-label="Technology" title="Technology"><svg aria-hidden="true"><use href="#i-technology"/></svg></a>
+  </nav>
+</header>
+
+<main>
+  <section id="top"><div>
+    <h1>Kundi Fund</h1>
+    <p>We invest in high technology. We look for products built on new science and new engineering, in artificial intelligence, in biotech, and in the hardware and software that carry both into everyday use.</p>
+  </div></section>
+  <section id="ai"><div>
+    <h2>AI</h2>
+    <p>Software used to follow instructions. Now it learns, reasons and acts. We invest in the models, in the infrastructure that trains and runs them, and in products that could not exist without them.</p>
+  </div></section>
+  <section id="biotech"><div>
+    <h2>Biotech</h2>
+    <p>Biology is becoming something we can read, write and engineer. We invest in new medicines, in diagnostics that find disease earlier, and in the tools and data that help researchers move faster.</p>
+  </div></section>
+  <section id="technology"><div>
+    <h2>Technology</h2>
+    <p>Some products are new because of how they look. Others are new because of what they can do. We invest in the second kind, from infrastructure, security and data to devices and machines.</p>
+  </div></section>
+  <section id="fields" aria-label="All fields"><div>
+    <a class="peak" href="#ai">AI</a>
+    <a class="peak" href="#biotech">Biotech</a>
+    <a class="peak" href="#technology">Technology</a>
+    <a class="contact" href="mailto:info@kundi.si">info@kundi.si</a>
+  </div></section>
+</main>
+
+<script src="models.js"></script>
+<script src="blueprint.js"></script>
+</body>
+</html>

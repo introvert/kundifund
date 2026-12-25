@@ -312,6 +312,9 @@ function start() {
       el.style.transform = `translate(${sx}px, ${sy}px) translate(-50%, 0)`;
     });
 
+    // Fade text before it slides under the header
+    titles.forEach(el => { el.style.opacity = clamp((el.getBoundingClientRect().top - 60) / 50); });
+
     const near = Math.round(at);
     if (near !== current) {
       current = near;
